@@ -294,7 +294,12 @@ async function collectDirectoryAudioFiles(directoryHandle) {
 
 async function selectMusicFolder() {
   if (typeof window.showDirectoryPicker !== 'function') {
-    document.getElementById('file-input').click();
+    const folderInput = document.getElementById('folder-input');
+    if ('webkitdirectory' in folderInput) {
+      folderInput.click();
+    } else {
+      document.getElementById('file-input').click();
+    }
     return;
   }
   try {
@@ -525,8 +530,11 @@ function updateMediaSession(song) {
 
 // ===== SUČELJE I PROFILI OCJENA =====
 function populateProfileSelectors() {
-  const optionsHtml = `<option value="off">Isključeno (Uobičajeno)</option>` +
-    Object.values(state.profiles).map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
+  const optionsHtml = `<option value="off">Isključeno (bez zvjezdica)</option>` +
+    Object.values(state.profiles).map((p) => {
+      const label = p.id === 'default' ? 'Default (sve na 3)' : p.name;
+      return `<option value="${escapeHtml(p.id)}">${escapeHtml(label)}</option>`;
+    }).join('');
   const fpSel = document.getElementById('fp-profile-select');
   const ctxSel = document.getElementById('context-profile-select');
   fpSel.innerHTML = optionsHtml;
@@ -709,7 +717,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   renderAll();
 
   document.getElementById('btn-add-folder').onclick = selectMusicFolder;
-  document.getElementById('file-input').onchange = async (e) => {
+  const handleFileInputChange = async (e) => {
     try {
       await handleFilesSelected(e.target.files);
     } catch (error) {
@@ -719,6 +727,8 @@ window.addEventListener('DOMContentLoaded', async () => {
       e.target.value = '';
     }
   };
+  document.getElementById('folder-input').onchange = handleFileInputChange;
+  document.getElementById('file-input').onchange = handleFileInputChange;
 
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.onclick = () => {

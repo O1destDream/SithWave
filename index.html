@@ -20,7 +20,8 @@
             </div>
             <div class="top-actions">
                 <button id="btn-eq" class="icon-btn" title="Equalizer i brzina">🎛</button>
-                <button id="btn-add-folder" class="primary-pill-btn" title="Odaberi mapu ili audio datoteke">+ Glazba</button>
+                <button id="btn-add-folder" class="primary-pill-btn" title="Odaberi cijelu mapu s glazbom">+ Glazba</button>
+                <input type="file" id="folder-input" webkitdirectory directory multiple accept="audio/*,.flac" hidden />
                 <input type="file" id="file-input" multiple accept="audio/*,.flac" hidden />
             </div>
         </header>
@@ -165,7 +166,7 @@
                 <label>Početne ocjene za sve pjesme:</label>
                 <select id="new-profile-init">
                     <option value="copy">Kopiraj iz trenutnog moda</option>
-                    <option value="3">Sve na 3 (Uobičajeno)</option>
+                    <option value="3">Default (sve na 3)</option>
                     <option value="1">Sve na 1 (Rijetko)</option>
                     <option value="5">Sve na 5 (Često)</option>
                 </select>
