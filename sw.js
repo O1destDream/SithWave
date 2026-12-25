@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sithwave-v7';
+const CACHE_NAME = 'sithwave-v9';
 const ASSETS = [
     './',
     './index.html',

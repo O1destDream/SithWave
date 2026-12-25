@@ -27,6 +27,9 @@
                 </div>
             </div>
             <div class="top-actions">
+                <button id="btn-backup" class="icon-btn" title="Sigurnosna kopija knjižnice" aria-label="Sigurnosna kopija knjižnice">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v3h14v-3" /></svg>
+                </button>
                 <button id="btn-eq" class="icon-btn" title="Zvuk i equalizer" aria-label="Zvuk i equalizer">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4" /></svg>
                 </button>
@@ -146,6 +149,8 @@
                 <section id="list-container" class="list-view-cards"></section>
             </main>
         </div>
+
+        <nav id="alphabet-index" class="alphabet-index" aria-label="Abecedni odabir" hidden></nav>
 
         <div id="mini-player" class="mini-player hidden">
             <div class="mini-progress" id="mini-progress-bar"></div>
@@ -303,6 +308,21 @@
                 <div class="modal-actions">
                     <button id="reset-eq" class="secondary-btn">Resetiraj</button>
                     <button id="close-eq" class="primary-pill-btn">Gotovo</button>
+                </div>
+            </div>
+
+            <div id="modal-backup" class="modal hidden">
+                <div class="modal-card">
+                    <h3>Sigurnosna kopija knjižnice</h3>
+                    <p class="backup-note">Kopija sadrži playliste, favorite, ocjene i postavke, ali ne i audio datoteke. Na novom uređaju najprije dodaj istu mapu s glazbom, zatim uvezi kopiju.</p>
+                    <div class="modal-actions">
+                        <button id="export-backup" class="secondary-btn">Izvezi podatke</button>
+                        <button id="import-backup" class="primary-pill-btn">Uvezi kopiju</button>
+                    </div>
+                    <input type="file" id="backup-file-input" accept="application/json,.json" hidden />
+                    <div class="modal-actions">
+                        <button id="close-backup" class="secondary-btn">Zatvori</button>
+                    </div>
                 </div>
             </div>
         </div>

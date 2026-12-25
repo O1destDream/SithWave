@@ -1,0 +1,427 @@
+package hr.sithwave.player;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebChromeClient;
+import android.webkit.WebViewClient;
+
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.documentfile.provider.DocumentFile;
+import androidx.webkit.WebViewAssetLoader;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+
+public class MainActivity extends Activity {
+    private static final int REQUEST_MUSIC_FOLDER = 3101;
+    private static final int REQUEST_NOTIFICATIONS = 3102;
+    private static final int REQUEST_BACKUP_FILE = 3103;
+    private static final String APP_URL = "https://appassets.androidplatform.net/assets/public/index.html";
+    private static final Pattern AUDIO_EXTENSION = Pattern.compile(".*\\.(mp3|flac|m4a|mp4|m4b|wav|ogg|opus|aac)$", Pattern.CASE_INSENSITIVE);
+
+    private final ConcurrentHashMap<String, Uri> audioUris = new ConcurrentHashMap<>();
+    private final ExecutorService folderScanner = Executors.newSingleThreadExecutor();
+    private WebView webView;
+    private WebViewAssetLoader assetLoader;
+    private ValueCallback<Uri[]> backupFileCallback;
+
+    private final BroadcastReceiver mediaEventReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (webView == null || !intent.hasExtra(PlaybackService.EXTRA_ACTION)) return;
+            try {
+                JSONObject payload = new JSONObject();
+                if (intent.hasExtra(PlaybackService.EXTRA_SONG_ID)) {
+                    payload.put("songId", intent.getStringExtra(PlaybackService.EXTRA_SONG_ID));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_FAVORITE)) {
+                    payload.put("favorite", intent.getBooleanExtra(PlaybackService.EXTRA_FAVORITE, false));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_SHUFFLE)) {
+                    payload.put("shuffle", intent.getBooleanExtra(PlaybackService.EXTRA_SHUFFLE, false));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_LOOP_MODE)) {
+                    payload.put("loopMode", intent.getStringExtra(PlaybackService.EXTRA_LOOP_MODE));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_POSITION)) {
+                    payload.put("position", intent.getLongExtra(PlaybackService.EXTRA_POSITION, 0L) / 1000.0);
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_DURATION)) {
+                    payload.put("duration", intent.getLongExtra(PlaybackService.EXTRA_DURATION, 0L) / 1000.0);
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_PLAYING)) {
+                    payload.put("playing", intent.getBooleanExtra(PlaybackService.EXTRA_PLAYING, false));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_RATE)) {
+                    payload.put("rate", intent.getFloatExtra(PlaybackService.EXTRA_RATE, 1f));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_PLAY_COUNT)) {
+                    payload.put("playCount", intent.getIntExtra(PlaybackService.EXTRA_PLAY_COUNT, 0));
+                }
+                if (intent.hasExtra(PlaybackService.EXTRA_MESSAGE)) {
+                    payload.put("message", intent.getStringExtra(PlaybackService.EXTRA_MESSAGE));
+                }
+                String action = JSONObject.quote(intent.getStringExtra(PlaybackService.EXTRA_ACTION));
+                String data = JSONObject.quote(payload.toString());
+                runOnUiThread(() -> webView.evaluateJavascript(
+                    "window.onSithWaveNativeAction&&window.onSithWaveNativeAction(" + action + "," + data + ")",
+                    null
+                ));
+            } catch (JSONException error) {
+                android.util.Log.e("SithWave", "Could not forward a media action to the player.", error);
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        requestNotificationPermission();
+        registerMediaEventReceiver();
+
+        assetLoader = new WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidplatform.net")
+            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/native-audio/", path -> openNativeAudio(path))
+            .build();
+
+        webView = new WebView(this);
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        webView.setBackgroundColor(0xff090c12);
+        webView.addJavascriptInterface(new NativeBridge(), "SithWaveNative");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                return !"https".equals(uri.getScheme()) ||
+                    !"appassets.androidplatform.net".equals(uri.getHost());
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (backupFileCallback != null) backupFileCallback.onReceiveValue(null);
+                backupFileCallback = filePathCallback;
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivityForResult(intent, REQUEST_BACKUP_FILE);
+                    return true;
+                } catch (RuntimeException error) {
+                    android.util.Log.e("SithWave", "Could not open the backup file picker.", error);
+                    backupFileCallback.onReceiveValue(null);
+                    backupFileCallback = null;
+                    return false;
+                }
+            }
+        });
+        setContentView(webView);
+        webView.loadUrl(APP_URL);
+    }
+
+    private void registerMediaEventReceiver() {
+        IntentFilter filter = new IntentFilter(PlaybackService.ACTION_WEB_EVENT);
+        ContextCompat.registerReceiver(this, mediaEventReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
+        }
+    }
+
+    private WebResourceResponse openNativeAudio(String token) {
+        Uri uri = audioUris.get(token);
+        if (uri == null) return null;
+        try {
+            InputStream stream = getContentResolver().openInputStream(uri);
+            if (stream == null) return null;
+            String mimeType = getContentResolver().getType(uri);
+            if (mimeType == null) mimeType = "application/octet-stream";
+            return new WebResourceResponse(mimeType, null, stream);
+        } catch (IOException | SecurityException error) {
+            android.util.Log.e("SithWave", "Could not read a selected audio file.", error);
+            return null;
+        }
+    }
+
+    private void openFolderPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_MUSIC_FOLDER);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_BACKUP_FILE) {
+            if (backupFileCallback != null) {
+                Uri[] result = resultCode == RESULT_OK && data != null && data.getData() != null
+                    ? new Uri[] { data.getData() }
+                    : null;
+                backupFileCallback.onReceiveValue(result);
+                backupFileCallback = null;
+            }
+            return;
+        }
+        if (requestCode != REQUEST_MUSIC_FOLDER || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+
+        Uri treeUri = data.getData();
+        int permissionFlags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        try {
+            getContentResolver().takePersistableUriPermission(treeUri, permissionFlags);
+        } catch (SecurityException error) {
+            android.util.Log.w("SithWave", "The folder grant could not be persisted; this import will still be attempted.", error);
+        }
+
+        folderScanner.execute(() -> scanMusicFolder(treeUri));
+    }
+
+    private void scanMusicFolder(Uri treeUri) {
+        try {
+            DocumentFile root = DocumentFile.fromTreeUri(this, treeUri);
+            if (root == null || !root.isDirectory()) throw new IOException("Odabrana mapa nije dostupna.");
+            JSONArray files = new JSONArray();
+            audioUris.clear();
+            collectAudioFiles(root, root.getName() == null ? "" : root.getName(), files);
+            String json = JSONObject.quote(files.toString());
+            runOnUiThread(() -> webView.evaluateJavascript(
+                "window.onNativeFolderSelected&&window.onNativeFolderSelected(JSON.parse(" + json + "))",
+                null
+            ));
+        } catch (Exception error) {
+            android.util.Log.e("SithWave", "Could not scan the selected music folder.", error);
+            String message = JSONObject.quote(error.getMessage() == null ? "Mapa se ne može pročitati." : error.getMessage());
+            runOnUiThread(() -> webView.evaluateJavascript(
+                "window.onNativeFolderError&&window.onNativeFolderError(" + message + ")",
+                null
+            ));
+        }
+    }
+
+    private void collectAudioFiles(DocumentFile directory, String relativePath, JSONArray results) throws JSONException {
+        for (DocumentFile child : directory.listFiles()) {
+            String name = child.getName();
+            if (name == null || name.startsWith(".")) continue;
+            String path = relativePath.isEmpty() ? name : relativePath + "/" + name;
+            if (child.isDirectory()) {
+                collectAudioFiles(child, path, results);
+            } else if (child.isFile() && isAudioFile(name, child.getType())) {
+                String token = UUID.randomUUID().toString();
+                audioUris.put(token, child.getUri());
+                JSONObject item = new JSONObject();
+                item.put("name", name);
+                item.put("path", path);
+                item.put("size", child.length());
+                item.put("lastModified", child.lastModified());
+                item.put("type", child.getType() == null ? "" : child.getType());
+                item.put("nativeUri", child.getUri().toString());
+                item.put("url", "https://appassets.androidplatform.net/native-audio/" + token);
+                results.put(item);
+            }
+        }
+    }
+
+    private boolean isAudioFile(String name, @Nullable String mimeType) {
+        return (mimeType != null && mimeType.startsWith("audio/")) || AUDIO_EXTENSION.matcher(name).matches();
+    }
+
+    private void startPlaybackService(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            ContextCompat.startForegroundService(this, intent);
+        } else {
+            startService(intent);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) webView.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) webView.onPause();
+        super.onPause();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (webView != null) {
+            webView.evaluateJavascript("window.onSithWaveBack&&window.onSithWaveBack()", null);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(mediaEventReceiver);
+        folderScanner.shutdown();
+        if (backupFileCallback != null) {
+            backupFileCallback.onReceiveValue(null);
+            backupFileCallback = null;
+        }
+        if (webView != null) {
+            webView.removeJavascriptInterface("SithWaveNative");
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    private final class NativeBridge {
+        @JavascriptInterface
+        public void selectMusicFolder() {
+            runOnUiThread(MainActivity.this::openFolderPicker);
+        }
+
+        @JavascriptInterface
+        public void playQueue(String queueJson, int startIndex, boolean shuffle, String loopMode, String shuffleOrderJson) {
+            Intent intent = new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SET_QUEUE)
+                .putExtra(PlaybackService.EXTRA_QUEUE_JSON, queueJson)
+                .putExtra(PlaybackService.EXTRA_INDEX, startIndex)
+                .putExtra(PlaybackService.EXTRA_SHUFFLE, shuffle)
+                .putExtra(PlaybackService.EXTRA_LOOP_MODE, loopMode)
+                .putExtra(PlaybackService.EXTRA_SHUFFLE_ORDER_JSON, shuffleOrderJson);
+            startPlaybackService(intent);
+        }
+
+        @JavascriptInterface
+        public void updateCurrentMetadata(String trackJson) {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_UPDATE_METADATA)
+                .putExtra(PlaybackService.EXTRA_TRACK_JSON, trackJson));
+        }
+
+        @JavascriptInterface
+        public void togglePlayback() {
+            startService(remoteIntent("toggle"));
+        }
+
+        @JavascriptInterface
+        public void skipNext() {
+            startService(remoteIntent("next"));
+        }
+
+        @JavascriptInterface
+        public void skipPrevious() {
+            startService(remoteIntent("previous"));
+        }
+
+        @JavascriptInterface
+        public void seekTo(double position) {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SEEK)
+                .putExtra(PlaybackService.EXTRA_POSITION, Math.max(0L, Math.round(position * 1000.0))));
+        }
+
+        @JavascriptInterface
+        public void setPlaybackRate(float rate) {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SET_RATE)
+                .putExtra(PlaybackService.EXTRA_RATE, rate));
+        }
+
+        @JavascriptInterface
+        public void setFavoriteState(String songId, boolean favorite) {
+            Intent intent = new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SET_FAVORITE)
+                .putExtra(PlaybackService.EXTRA_SONG_ID, songId)
+                .putExtra(PlaybackService.EXTRA_FAVORITE, favorite);
+            startService(intent);
+        }
+
+        @JavascriptInterface
+        public void syncFavorites(String favoritesJson) {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SYNC_FAVORITES)
+                .putExtra(PlaybackService.EXTRA_FAVORITES_JSON, favoritesJson));
+        }
+
+        @JavascriptInterface
+        public void setPlaybackOptions(boolean shuffle, String loopMode) {
+            Intent intent = new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SET_OPTIONS)
+                .putExtra(PlaybackService.EXTRA_SHUFFLE, shuffle)
+                .putExtra(PlaybackService.EXTRA_LOOP_MODE, loopMode);
+            startService(intent);
+        }
+
+        @JavascriptInterface
+        public void setEqualizerBand(int band, int gainDb) {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SET_EQUALIZER_BAND)
+                .putExtra(PlaybackService.EXTRA_BAND, band)
+                .putExtra(PlaybackService.EXTRA_GAIN, gainDb));
+        }
+
+        @JavascriptInterface
+        public void resetEqualizer() {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_RESET_EQUALIZER));
+        }
+
+        @JavascriptInterface
+        public void requestState() {
+            startService(new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_REQUEST_STATE));
+        }
+
+        @JavascriptInterface
+        public void stopSession() {
+            startService(new Intent(MainActivity.this, PlaybackService.class).setAction(PlaybackService.ACTION_STOP));
+        }
+
+        @JavascriptInterface
+        public String getSettings() {
+            return PlaybackService.getSettingsJson(MainActivity.this);
+        }
+
+        private Intent remoteIntent(String action) {
+            return new Intent(MainActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_REMOTE)
+                .putExtra(PlaybackService.EXTRA_ACTION, action);
+        }
+    }
+}

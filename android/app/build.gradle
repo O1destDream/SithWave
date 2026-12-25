@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'hr.sithwave.player'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'hr.sithwave.player'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.media:media:1.7.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+    implementation 'com.google.android.exoplayer:exoplayer:2.19.1'
+}
+
+tasks.register('copySithWaveWebAssets', Copy) {
+    from(rootProject.projectDir.parentFile) {
+        include 'index.html', 'app.js', 'style.css', 'manifest.json', 'sw.js'
+        include 'Izgled.png', 'sithwave-icon.png', 'default-artwork.png'
+    }
+    into("$projectDir/src/main/assets/public")
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('copySithWaveWebAssets')
+}
