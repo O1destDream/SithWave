@@ -6,6 +6,7 @@ const DEFAULT_VINYL_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
   <circle cx="150" cy="150" r="46" fill="none" stroke="#05070a" stroke-width="5"/>
   <circle cx="150" cy="150" r="16" fill="#05070a"/>
 </svg>`);
+const DEFAULT_ARTWORK = './default-artwork.png';
 
 // ===== STANJE APLIKACIJE =====
 const state = {
@@ -82,7 +83,7 @@ function loadSongFiles() {
       const records = request.result || [];
       const songs = records.map((record) => {
         if (!record.file) return null;
-        let cover = DEFAULT_VINYL_SVG;
+        let cover = DEFAULT_ARTWORK;
         if (record.coverBlob) {
           cover = URL.createObjectURL(record.coverBlob);
         }
@@ -116,6 +117,11 @@ function saveMeta() {
   store.put(state.playlists, 'playlists');
   store.put(state.profiles, 'profiles');
   store.put(state.activeGlobalProfile, 'activeGlobalProfile');
+  store.put(state.shuffle, 'shuffle');
+  store.put(state.loopMode, 'loopMode');
+  store.put(state.viewMode, 'viewMode');
+  store.put(state.sortBy, 'sortBy');
+  store.put(state.sortAsc, 'sortAsc');
 }
 
 function loadMeta() {
@@ -127,12 +133,22 @@ function loadMeta() {
     const rPl = store.get('playlists');
     const rProf = store.get('profiles');
     const rAct = store.get('activeGlobalProfile');
+    const rShuffle = store.get('shuffle');
+    const rLoop = store.get('loopMode');
+    const rView = store.get('viewMode');
+    const rSort = store.get('sortBy');
+    const rSortAsc = store.get('sortAsc');
     tx.oncomplete = () => {
       if (rFav.result) state.favorites = new Set(rFav.result);
       if (rRec.result) state.recent = rRec.result;
       if (rPl.result) state.playlists = rPl.result;
       if (rProf.result) state.profiles = rProf.result;
       if (rAct.result) state.activeGlobalProfile = rAct.result;
+      if (typeof rShuffle.result === 'boolean') state.shuffle = rShuffle.result;
+      if (rLoop.result) state.loopMode = rLoop.result;
+      if (Number.isInteger(rView.result)) state.viewMode = rView.result;
+      if (rSort.result) state.sortBy = rSort.result;
+      if (typeof rSortAsc.result === 'boolean') state.sortAsc = rSortAsc.result;
       resolve();
     };
   });
@@ -147,7 +163,7 @@ async function parseAudioMetadata(file) {
     album: 'Unknown',
     genre: '',
     year: '',
-    cover: DEFAULT_VINYL_SVG,
+    cover: DEFAULT_ARTWORK,
     coverBlob: null
   };
 
@@ -446,9 +462,12 @@ function updateMediaSession(song) {
   const handlers = {
     play: () => audio.play(),
     pause: () => audio.pause(),
+    stop: () => { audio.pause(); audio.currentTime = 0; },
     previoustrack: playPrev,
     nexttrack: () => playNext(false),
-    seekto: (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; }
+    seekto: (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; },
+    seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); },
+    seekforward: (d) => { if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + (d.seekOffset || 10)); }
   };
   Object.entries(handlers).forEach(([action, handler]) => {
     try { navigator.mediaSession.setActionHandler(action, handler); } catch (_) { }
@@ -564,7 +583,7 @@ function renderList() {
       const pls = Object.values(state.playlists);
       titleEl.textContent = 'Moje playliste';
       subEl.textContent = `${pls.length} lista`;
-      container.innerHTML = pls.map((pl) => ` <div class="song-item" data-group="${escapeHtml(pl.id)}"> <img src="${DEFAULT_VINYL_SVG}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(pl.name)}</div> <div class="song-sub">${pl.songIds.length} pjesama</div> </div> </div>`).join('');
+      container.innerHTML = pls.map((pl) => ` <div class="song-item" data-group="${escapeHtml(pl.id)}"> <img src="${DEFAULT_ARTWORK}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(pl.name)}</div> <div class="song-sub">${pl.songIds.length} pjesama</div> </div> </div>`).join('');
     } else {
       const key = state.tab === 'artists' ? 'artist' : state.tab === 'albums' ? 'album' : 'genre';
       const groups = new Map();
@@ -574,7 +593,7 @@ function renderList() {
       });
       titleEl.textContent = state.tab === 'artists' ? 'Izvođači' : state.tab === 'albums' ? 'Albumi' : 'Žanrovi';
       subEl.textContent = `${groups.size} stavki`;
-      container.innerHTML = Array.from(groups.entries()).map(([name, count]) => ` <div class="song-item" data-group="${escapeHtml(name)}"> <img src="${DEFAULT_VINYL_SVG}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(name)}</div> <div class="song-sub">${count} pjesama</div> </div> </div>`).join('');
+      container.innerHTML = Array.from(groups.entries()).map(([name, count]) => ` <div class="song-item" data-group="${escapeHtml(name)}"> <img src="${DEFAULT_ARTWORK}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(name)}</div> <div class="song-sub">${count} pjesama</div> </div> </div>`).join('');
     }
     container.querySelectorAll('[data-group]').forEach((el) => {
       el.onclick = () => { state.selectedGroup = el.dataset.group; renderAll(); };
@@ -632,6 +651,12 @@ window.addEventListener('DOMContentLoaded', async () => {
   await openDB();
   await loadMeta();
   await loadSongFiles();
+  document.getElementById('sort-select').value = state.sortBy;
+  document.getElementById('sort-dir-btn').textContent = state.sortAsc ? '↑' : '↓';
+  document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
+  const loopBtn = document.getElementById('fp-loop');
+  loopBtn.textContent = state.loopMode === 'one' ? '🔂' : '🔁';
+  loopBtn.classList.toggle('active', state.loopMode !== 'off');
   renderAll();
 
   document.getElementById('btn-add-folder').onclick = () => document.getElementById('file-input').click();
@@ -664,14 +689,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('clear-search').hidden = true;
     renderList();
   };
-  document.getElementById('sort-select').onchange = (e) => { state.sortBy = e.target.value; renderList(); };
+  document.getElementById('sort-select').onchange = (e) => { state.sortBy = e.target.value; saveMeta(); renderList(); };
   document.getElementById('sort-dir-btn').onclick = (e) => {
     state.sortAsc = !state.sortAsc;
     e.target.textContent = state.sortAsc ? '↑' : '↓';
+    saveMeta();
     renderList();
   };
   document.getElementById('view-mode-btn').onclick = () => {
     state.viewMode = (state.viewMode + 1) % 3;
+    saveMeta();
     renderList();
   };
 
@@ -783,12 +810,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('fp-shuffle').onclick = (e) => {
     state.shuffle = !state.shuffle;
     e.target.classList.toggle('active', state.shuffle);
+    saveMeta();
   };
   document.getElementById('fp-loop').onclick = (e) => {
     const modes = ['all', 'one', 'off'];
     state.loopMode = modes[(modes.indexOf(state.loopMode) + 1) % 3];
     e.target.textContent = state.loopMode === 'one' ? '🔂' : '🔁';
     e.target.classList.toggle('active', state.loopMode !== 'off');
+    saveMeta();
   };
 
   document.getElementById('open-full-player').onclick = () => document.getElementById('full-player').classList.remove('hidden');
