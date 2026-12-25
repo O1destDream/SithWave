@@ -39,7 +39,9 @@ const WEIGHTS = { 1: 1, 2: 3, 3: 6, 4: 13, 5: 24 };
 
 // ===== INDEXED DB (TRAJNO SPREMANJE POSTAVKI, OCJENA I PLAYLISTA) =====
 const DB_NAME = 'SithWaveDB';
+const METADATA_VERSION = 3;
 let db;
+let metadataRefreshPromise = Promise.resolve();
 
 function openDB() {
   return new Promise((resolve) => {
@@ -69,7 +71,8 @@ function saveSongFiles(songs) {
         album: song.album,
         genre: song.genre,
         year: song.year,
-        coverBlob: song.coverBlob || null
+        coverBlob: song.coverBlob || null,
+        metadataVersion: song.metadataVersion || METADATA_VERSION
       });
     });
     tx.oncomplete = () => resolve();
@@ -104,7 +107,8 @@ function loadSongFiles() {
           genre: record.genre || '',
           year: record.year || '',
           cover,
-          coverBlob: record.coverBlob || null
+          coverBlob: record.coverBlob || null,
+          metadataVersion: record.metadataVersion || 0
         };
       }).filter(Boolean);
       songs.sort((a, b) => a.addedAt - b.addedAt);
@@ -161,7 +165,246 @@ function loadMeta() {
   });
 }
 
-// ===== SIGURNI ČITAČ ID3 TAGOVA =====
+function applyVorbisField(meta, key, value) {
+  const normalized = key.toUpperCase();
+  const text = value.trim();
+  if (!text) return;
+  if (normalized === 'TITLE') meta.title = text;
+  if (normalized === 'ARTIST' || normalized === 'ALBUMARTIST') meta.artist = text;
+  if (normalized === 'ALBUM') meta.album = text;
+  if (normalized === 'GENRE') meta.genre = text;
+  if (normalized === 'DATE' || normalized === 'YEAR') meta.year = text.slice(0, 4);
+}
+
+function readUint32LE(bytes, offset) {
+  if (offset + 4 > bytes.length) return null;
+  return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0, true);
+}
+
+function readUint32BE(bytes, offset) {
+  if (offset + 4 > bytes.length) return null;
+  return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0, false);
+}
+
+function parseVorbisComments(meta, bytes) {
+  let offset = 0;
+  const vendorLength = readUint32LE(bytes, offset);
+  if (vendorLength == null || offset + 4 + vendorLength + 4 > bytes.length) return;
+  offset += 4 + vendorLength;
+  const commentCount = readUint32LE(bytes, offset);
+  if (commentCount == null) return;
+  offset += 4;
+
+  const decoder = new TextDecoder('utf-8');
+  for (let index = 0; index < commentCount && offset + 4 <= bytes.length; index++) {
+    const length = readUint32LE(bytes, offset);
+    offset += 4;
+    if (length == null || offset + length > bytes.length) return;
+    const comment = decoder.decode(bytes.subarray(offset, offset + length));
+    const separator = comment.indexOf('=');
+    if (separator > 0) {
+      const key = comment.slice(0, separator);
+      const value = comment.slice(separator + 1);
+      if (key.toUpperCase() === 'METADATA_BLOCK_PICTURE' && value.length < 24 * 1024 * 1024) {
+        try {
+          const binary = atob(value);
+          const picture = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+          parseFlacPicture(meta, picture);
+        } catch (error) {
+          console.warn('Ugrađeni cover u Vorbis komentarima nije moguće pročitati.', error);
+        }
+      } else {
+        applyVorbisField(meta, key, value);
+      }
+    }
+    offset += length;
+  }
+}
+
+function parseFlacPicture(meta, bytes) {
+  if (bytes.length < 8) return;
+  let offset = 4;
+  const mimeLength = readUint32BE(bytes, offset);
+  if (mimeLength == null || offset + 4 + mimeLength + 4 > bytes.length) return;
+  offset += 4;
+  const mime = new TextDecoder('utf-8').decode(bytes.subarray(offset, offset + mimeLength));
+  offset += mimeLength;
+  const descriptionLength = readUint32BE(bytes, offset);
+  if (descriptionLength == null) return;
+  offset += 4 + descriptionLength;
+
+  for (let index = 0; index < 4; index++) {
+    if (offset + 4 > bytes.length) return;
+    offset += 4;
+  }
+  const imageLength = readUint32BE(bytes, offset);
+  offset += 4;
+  if (imageLength == null || imageLength === 0 || offset + imageLength > bytes.length) return;
+  meta.coverBlob = new Blob([bytes.slice(offset, offset + imageLength)], { type: mime || 'image/jpeg' });
+  meta.cover = URL.createObjectURL(meta.coverBlob);
+}
+
+async function parseFlacMetadata(file, meta) {
+  const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (signature.length < 4 || signature[0] !== 0x66 || signature[1] !== 0x4c || signature[2] !== 0x61 || signature[3] !== 0x43) return;
+
+  let offset = 4;
+  const metadataLimit = Math.min(file.size, 32 * 1024 * 1024);
+  while (offset + 4 <= metadataLimit) {
+    const header = new Uint8Array(await file.slice(offset, offset + 4).arrayBuffer());
+    if (header.length < 4) break;
+    const isLast = (header[0] & 0x80) !== 0;
+    const blockType = header[0] & 0x7f;
+    const blockLength = (header[1] << 16) | (header[2] << 8) | header[3];
+    const blockStart = offset + 4;
+    const blockEnd = blockStart + blockLength;
+    if (blockEnd > metadataLimit) break;
+
+    if (blockType === 4) {
+      parseVorbisComments(meta, new Uint8Array(await file.slice(blockStart, blockEnd).arrayBuffer()));
+    } else if (blockType === 6) {
+      parseFlacPicture(meta, new Uint8Array(await file.slice(blockStart, blockEnd).arrayBuffer()));
+    }
+
+    offset = blockEnd;
+    if (isLast) break;
+  }
+}
+
+async function readMp4Atoms(file, start, end) {
+  const atoms = [];
+  let offset = start;
+  while (offset + 8 <= end) {
+    const header = new DataView(await file.slice(offset, Math.min(offset + 16, end)).arrayBuffer());
+    let size = header.getUint32(0);
+    const type = String.fromCharCode(header.getUint8(4), header.getUint8(5), header.getUint8(6), header.getUint8(7));
+    let headerSize = 8;
+    if (size === 1) {
+      if (header.byteLength < 16) break;
+      size = header.getUint32(8) * 4294967296 + header.getUint32(12);
+      headerSize = 16;
+    } else if (size === 0) {
+      size = end - offset;
+    }
+    if (!Number.isSafeInteger(size) || size < headerSize || offset + size > end) break;
+    atoms.push({ type, start: offset + headerSize, end: offset + size });
+    offset += size;
+  }
+  return atoms;
+}
+
+async function parseMp4Metadata(file, meta) {
+  const topLevel = await readMp4Atoms(file, 0, file.size);
+  const movie = topLevel.find((atom) => atom.type === 'moov');
+  if (!movie) return;
+  const movieChildren = await readMp4Atoms(file, movie.start, movie.end);
+  const metadataAtoms = movieChildren.filter((atom) => atom.type === 'meta');
+  const userData = movieChildren.find((atom) => atom.type === 'udta');
+  if (userData) {
+    metadataAtoms.push(...(await readMp4Atoms(file, userData.start, userData.end)).filter((atom) => atom.type === 'meta'));
+  }
+
+  for (const metadata of metadataAtoms) {
+    const children = await readMp4Atoms(file, metadata.start + 4, metadata.end);
+    const itemList = children.find((atom) => atom.type === 'ilst');
+    if (!itemList) continue;
+    const items = await readMp4Atoms(file, itemList.start, itemList.end);
+    for (const item of items) {
+      const dataAtom = (await readMp4Atoms(file, item.start, item.end)).find((atom) => atom.type === 'data');
+      if (!dataAtom || dataAtom.start + 8 > dataAtom.end) continue;
+      const descriptor = new DataView(await file.slice(dataAtom.start, dataAtom.start + 4).arrayBuffer());
+      const dataType = descriptor.getUint32(0) & 0xffffff;
+      const content = new Uint8Array(await file.slice(dataAtom.start + 8, dataAtom.end).arrayBuffer());
+      const isText = ['\u00a9nam', '\u00a9ART', 'aART', '\u00a9alb', '\u00a9gen', '\u00a9day'].includes(item.type);
+      const text = isText ? new TextDecoder('utf-8').decode(content).replace(/\0/g, '').trim() : '';
+
+      if (item.type === '\u00a9nam') meta.title = text || meta.title;
+      if (item.type === '\u00a9ART' || item.type === 'aART') meta.artist = text || meta.artist;
+      if (item.type === '\u00a9alb') meta.album = text || meta.album;
+      if (item.type === '\u00a9gen') meta.genre = text;
+      if (item.type === '\u00a9day') meta.year = text.slice(0, 4);
+      if (item.type === 'covr' && content.length) {
+        const mime = dataType === 14 ? 'image/png' : dataType === 13 ? 'image/jpeg' : 'image/jpeg';
+        meta.coverBlob = new Blob([content], { type: mime });
+        meta.cover = URL.createObjectURL(meta.coverBlob);
+      }
+    }
+  }
+}
+
+async function parseOggMetadata(file, meta) {
+  const bytes = new Uint8Array(await file.slice(0, 2 * 1024 * 1024).arrayBuffer());
+  const signatures = [
+    [0x03, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73],
+    [0x4f, 0x70, 0x75, 0x73, 0x54, 0x61, 0x67, 0x73]
+  ];
+  for (const signature of signatures) {
+    for (let offset = 0; offset <= bytes.length - signature.length; offset++) {
+      if (signature.every((value, index) => bytes[offset + index] === value)) {
+        parseVorbisComments(meta, bytes.subarray(offset + signature.length));
+        return;
+      }
+    }
+  }
+}
+
+async function parseId3Metadata(file, meta) {
+  const header = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  if (header.length < 10 || header[0] !== 0x49 || header[1] !== 0x44 || header[2] !== 0x33) return false;
+
+  const tagSize = ((header[6] & 0x7f) << 21) |
+    ((header[7] & 0x7f) << 14) |
+    ((header[8] & 0x7f) << 7) |
+    (header[9] & 0x7f);
+  const buffer = await file.slice(0, Math.min(file.size, tagSize + 10, 32 * 1024 * 1024)).arrayBuffer();
+  const view = new DataView(buffer);
+  const version = view.getUint8(3);
+  let offset = 10;
+
+  while (offset + 10 <= view.byteLength) {
+    const frameId = String.fromCharCode(view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3));
+    if (!/^[A-Z0-9]{4}$/.test(frameId)) break;
+    const frameSize = version === 4
+      ? ((view.getUint8(offset + 4) & 0x7f) << 21) |
+        ((view.getUint8(offset + 5) & 0x7f) << 14) |
+        ((view.getUint8(offset + 6) & 0x7f) << 7) |
+        (view.getUint8(offset + 7) & 0x7f)
+      : view.getUint32(offset + 4);
+    const frameStart = offset + 10;
+    const frameEnd = frameStart + frameSize;
+    if (frameSize <= 0 || frameEnd > view.byteLength) break;
+
+    const encoding = view.getUint8(frameStart);
+    const decoderLabel = encoding === 0 ? 'windows-1252' : encoding === 1 ? 'utf-16' : encoding === 2 ? 'utf-16be' : 'utf-8';
+    if (['TIT2', 'TPE1', 'TALB', 'TCON', 'TYER', 'TDRC'].includes(frameId) && frameSize > 1) {
+      const text = new TextDecoder(decoderLabel).decode(new Uint8Array(buffer, frameStart + 1, frameSize - 1)).replace(/\0/g, '').trim();
+      if (frameId === 'TIT2' && text) meta.title = text;
+      if (frameId === 'TPE1' && text) meta.artist = text;
+      if (frameId === 'TALB' && text) meta.album = text;
+      if (frameId === 'TCON') meta.genre = text.replace(/^\(\d+\)/, '');
+      if (frameId === 'TYER' || frameId === 'TDRC') meta.year = text.slice(0, 4);
+    } else if (frameId === 'APIC' && frameSize > 4) {
+      let cursor = frameStart + 1;
+      let mime = '';
+      while (cursor < frameEnd && view.getUint8(cursor) !== 0) mime += String.fromCharCode(view.getUint8(cursor++));
+      cursor += 2;
+      if (encoding === 1 || encoding === 2) {
+        while (cursor + 1 < frameEnd && (view.getUint8(cursor) !== 0 || view.getUint8(cursor + 1) !== 0)) cursor += 2;
+        cursor += 2;
+      } else {
+        while (cursor < frameEnd && view.getUint8(cursor) !== 0) cursor++;
+        cursor++;
+      }
+      if (cursor < frameEnd) {
+        meta.coverBlob = new Blob([buffer.slice(cursor, frameEnd)], { type: mime.startsWith('image/') ? mime : 'image/jpeg' });
+        meta.cover = URL.createObjectURL(meta.coverBlob);
+      }
+    }
+    offset = frameEnd;
+  }
+  return true;
+}
+
 async function parseAudioMetadata(file) {
   const fallbackTitle = file.name.replace(/\.[^/.]+$/, '');
   const meta = {
@@ -175,70 +418,23 @@ async function parseAudioMetadata(file) {
   };
 
   try {
-    const slice = file.slice(0, 262144);
-    const buf = await slice.arrayBuffer();
-    const view = new DataView(buf);
-
-    if (view.byteLength > 10 && view.getUint8(0) === 0x49 && view.getUint8(1) === 0x44 && view.getUint8(2) === 0x33) {
-      const tagSize = ((view.getUint8(6) & 0x7f) << 21) |
-        ((view.getUint8(7) & 0x7f) << 14) |
-        ((view.getUint8(8) & 0x7f) << 7) |
-        (view.getUint8(9) & 0x7f);
-      let offset = 10;
-      const limit = Math.min(tagSize + 10, view.byteLength - 10);
-
-      while (offset < limit) {
-        const frameId = String.fromCharCode(
-          view.getUint8(offset), view.getUint8(offset + 1),
-          view.getUint8(offset + 2), view.getUint8(offset + 3)
-        );
-        const frameSize = view.getUint32(offset + 4);
-        if (frameSize <= 0 || offset + 10 + frameSize > view.byteLength) break;
-
-        const dataStart = offset + 10;
-        const encoding = view.getUint8(dataStart);
-        const decoder = new TextDecoder(encoding === 1 || encoding === 2 ? 'utf-16' : 'utf-8');
-
-        if (['TIT2', 'TPE1', 'TALB', 'TCON', 'TYER', 'TDRC'].includes(frameId)) {
-          const raw = new Uint8Array(buf, dataStart + 1, frameSize - 1);
-          const text = decoder.decode(raw).replace(/\0/g, '').trim();
-          if (text) {
-            if (frameId === 'TIT2') meta.title = text;
-            if (frameId === 'TPE1') meta.artist = text;
-            if (frameId === 'TALB') meta.album = text;
-            if (frameId === 'TCON') meta.genre = text.replace(/^\(\d+\)/, '');
-            if (frameId === 'TYER' || frameId === 'TDRC') meta.year = text.slice(0, 4);
-          }
-        } else if (frameId === 'APIC') {
-          let p = dataStart + 1;
-          let mime = '';
-          while (p < dataStart + frameSize && view.getUint8(p) !== 0) {
-            mime += String.fromCharCode(view.getUint8(p++));
-          }
-          p += 2;
-          if (encoding === 1 || encoding === 2) {
-            while (p + 1 < dataStart + frameSize && !(view.getUint8(p) === 0 && view.getUint8(p + 1) === 0)) p += 2;
-            p += 2;
-          } else {
-            while (p < dataStart + frameSize && view.getUint8(p) !== 0) p++;
-            p += 1;
-          }
-          if (p < dataStart + frameSize) {
-            const imgBytes = new Uint8Array(buf, p, dataStart + frameSize - p);
-            const blob = new Blob([imgBytes], { type: mime || 'image/jpeg' });
-            meta.coverBlob = blob;
-            meta.cover = URL.createObjectURL(blob);
-          }
-        }
-        offset += 10 + frameSize;
-      }
+    const hasId3 = await parseId3Metadata(file, meta);
+    if (!hasId3 && /\.flac$/i.test(file.name)) {
+      await parseFlacMetadata(file, meta);
+    } else if (!hasId3 && (/\.(m4a|mp4|m4b)$/i.test(file.name) || file.type === 'audio/mp4')) {
+      await parseMp4Metadata(file, meta);
+    } else if (!hasId3 && (/\.(ogg|opus)$/i.test(file.name) || file.type.includes('ogg'))) {
+      await parseOggMetadata(file, meta);
     }
-  } catch (_) { }
+  } catch (error) {
+    console.warn(`Metapodaci datoteke ${file.name} nisu se mogli pročitati.`, error);
+  }
   return meta;
 }
 
 // ===== UČITAVANJE GLAZBE S MOBITELA =====
 async function handleFilesSelected(fileList) {
+  await metadataRefreshPromise;
   const audioFiles = Array.from(fileList).map((item) => item instanceof File
     ? { file: item, path: item.webkitRelativePath || item.name }
     : item
@@ -249,7 +445,9 @@ async function handleFilesSelected(fileList) {
     return;
   }
 
-  const existingIds = new Set(state.songs.map((song) => song.id));
+  const existingById = new Map(state.songs.map((song) => [song.id, song]));
+  const existingByLegacyId = new Map(state.songs.map((song) => [`${song.file.name}_${song.file.size}`, song]));
+  const stateSongIds = new Set(state.songs.map((song) => song.id));
   let addedTime = state.songs.reduce((max, song) => Math.max(max, song.addedAt || 0), 0) + 1;
   const batchSize = 20;
   const progress = document.getElementById('library-progress');
@@ -257,6 +455,7 @@ async function handleFilesSelected(fileList) {
   const addButton = document.getElementById('btn-add-folder');
   const buttonLabel = addButton.querySelector('span');
   let addedCount = 0;
+  let refreshedCount = 0;
   let processedCount = 0;
 
   addButton.disabled = true;
@@ -275,35 +474,94 @@ async function handleFilesSelected(fileList) {
         const { file, path } = entry;
         const legacyId = `${file.name}_${file.size}`;
         const id = `${path}_${file.size}_${file.lastModified || 0}`;
-        if (existingIds.has(id) || existingIds.has(legacyId)) continue;
+        const existingSong = existingById.get(id) || existingByLegacyId.get(legacyId);
+        if (existingSong) {
+          if (existingSong.metadataVersion < METADATA_VERSION) {
+            updateSongMetadata(existingSong, await parseAudioMetadata(file));
+            batch.push(existingSong);
+            refreshedCount++;
+          }
+          continue;
+        }
 
         const meta = await parseAudioMetadata(file);
-        const song = { id, file, addedAt: addedTime++, ...meta };
+        const song = { id, file, addedAt: addedTime++, metadataVersion: METADATA_VERSION, ...meta };
         batch.push(song);
-        existingIds.add(id);
+        existingById.set(id, song);
+        addedCount++;
       }
 
       if (batch.length) {
         await saveSongFiles(batch);
-        state.songs.push(...batch);
-        addedCount += batch.length;
+        batch.forEach((song) => {
+          if (!stateSongIds.has(song.id)) {
+            state.songs.push(song);
+            stateSongIds.add(song.id);
+          }
+        });
       }
 
       processedCount += batchFiles.length;
       progress.value = processedCount;
-      subtitle.textContent = `Provjereno ${processedCount} / ${audioFiles.length} · dodano ${addedCount}`;
+      subtitle.textContent = `Provjereno ${processedCount} / ${audioFiles.length} · novih ${addedCount} · omota ažurirano ${refreshedCount}`;
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
     if (addedCount) saveMeta();
     renderAll();
-    if (!addedCount) alert('Sve pjesme iz odabrane mape već su u knjižnici.');
+    if (refreshedCount) subtitle.textContent = `${state.songs.length} pjesama · ažurirano ${refreshedCount} omota i metapodataka`;
+    if (!addedCount && !refreshedCount) alert('Sve pjesme iz odabrane mape već su u knjižnici.');
   } finally {
     progress.hidden = true;
     addButton.disabled = false;
     addButton.classList.remove('is-loading');
     buttonLabel.textContent = 'Dodaj glazbu';
   }
+}
+
+function updateSongMetadata(song, metadata) {
+  const previousCover = song.cover;
+  const fallbackTitle = song.file.name.replace(/\.[^/.]+$/, '');
+  const updated = { ...metadata };
+  if (metadata.title === fallbackTitle && song.title) updated.title = song.title;
+  if (metadata.artist === 'Unknown' && song.artist) updated.artist = song.artist;
+  if (metadata.album === 'Unknown' && song.album) updated.album = song.album;
+  if (!metadata.genre && song.genre) updated.genre = song.genre;
+  if (!metadata.year && song.year) updated.year = song.year;
+  if (!metadata.coverBlob && song.coverBlob) {
+    updated.coverBlob = song.coverBlob;
+    updated.cover = song.cover;
+  }
+  Object.assign(song, updated, { metadataVersion: METADATA_VERSION });
+  if (previousCover && previousCover.startsWith('blob:') && previousCover !== song.cover) {
+    URL.revokeObjectURL(previousCover);
+  }
+}
+
+async function refreshStoredMetadata() {
+  const staleSongs = state.songs.filter((song) => song.metadataVersion < METADATA_VERSION);
+  if (!staleSongs.length) return;
+
+  const progress = document.getElementById('library-progress');
+  const subtitle = document.getElementById('context-subtitle');
+  const batchSize = 20;
+  progress.max = staleSongs.length;
+  progress.value = 0;
+  progress.hidden = false;
+
+  for (let start = 0; start < staleSongs.length; start += batchSize) {
+    const batch = staleSongs.slice(start, start + batchSize);
+    for (const song of batch) {
+      updateSongMetadata(song, await parseAudioMetadata(song.file));
+    }
+    await saveSongFiles(batch);
+    progress.value = Math.min(start + batch.length, staleSongs.length);
+    subtitle.textContent = `Ažuriram omote i podatke ${progress.value} / ${staleSongs.length}`;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  progress.hidden = true;
+  renderAll();
 }
 
 async function collectDirectoryAudioFiles(directoryHandle, parentPath = '') {
@@ -487,6 +745,8 @@ async function playSongAt(index, pushHistory = true) {
     await audio.play();
   } catch (error) {
     audio.pause();
+    console.error(`Reprodukcija pjesme "${song.title}" nije uspjela.`, error);
+    document.getElementById('context-subtitle').textContent = `Reprodukcija nije uspjela: ${song.title}`;
     return;
   }
 
@@ -537,6 +797,30 @@ function playPrev() {
   playSongAt(prevIdx, false);
 }
 
+let stopRequested = false;
+
+function updateMediaPosition() {
+  const session = navigator.mediaSession;
+  if (!session || typeof session.setPositionState !== 'function' || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  try {
+    session.setPositionState({
+      duration: audio.duration,
+      playbackRate: audio.playbackRate,
+      position: Math.max(0, Math.min(audio.currentTime, audio.duration))
+    });
+  } catch (error) {
+    console.warn('Pozicija pjesme nije se mogla ažurirati u Android obavijesti.', error);
+  }
+}
+
+function stopPlayback() {
+  stopRequested = true;
+  audio.pause();
+  audio.currentTime = 0;
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none';
+  updateMediaPosition();
+}
+
 // ===== ANDROID OBAVIJESTI I ZAKLJUČANI EKRAN =====
 function updateMediaSession(song) {
   if (!('mediaSession' in navigator)) return;
@@ -544,12 +828,12 @@ function updateMediaSession(song) {
     title: song.title,
     artist: song.artist,
     album: song.album,
-    artwork: [{ src: song.cover, sizes: '512x512' }]
+    artwork: [{ src: song.cover, sizes: '512x512', type: song.coverBlob?.type || 'image/png' }]
   });
   const handlers = {
     play: () => audio.play(),
     pause: () => audio.pause(),
-    stop: () => { audio.pause(); audio.currentTime = 0; },
+    stop: stopPlayback,
     previoustrack: playPrev,
     nexttrack: () => playNext(false),
     seekto: (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; },
@@ -557,8 +841,14 @@ function updateMediaSession(song) {
     seekforward: (d) => { if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + (d.seekOffset || 10)); }
   };
   Object.entries(handlers).forEach(([action, handler]) => {
-    try { navigator.mediaSession.setActionHandler(action, handler); } catch (_) { }
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch (error) {
+      console.warn(`Android media kontrola "${action}" nije dostupna.`, error);
+    }
   });
+  navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
+  updateMediaPosition();
 }
 
 // ===== SUČELJE I PROFILI OCJENA =====
@@ -769,7 +1059,10 @@ function renderList() {
     return;
   }
 
-  container.innerHTML = songs.map((s, idx) => `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${escapeHtml(s.artist)}${s.album !== 'Unknown' ? ' • ' + escapeHtml(s.album) : ''}</div> </div> ${profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : ''} </div>`).join('');
+  container.innerHTML = songs.map((s, idx) => {
+    const details = [s.artist, s.album !== 'Unknown' ? s.album : '', s.genre, s.year].filter(Boolean);
+    return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : ''} </div>`;
+  }).join('');
 
   container.querySelectorAll('[data-idx]').forEach((el) => {
     el.onclick = () => {
@@ -937,18 +1230,27 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('fp-prev').onclick = playPrev;
 
   audio.onplay = () => {
+    stopRequested = false;
     document.getElementById('mini-play').innerHTML = playerIcon('pause');
     document.getElementById('fp-play').innerHTML = playerIcon('pause');
     document.getElementById('mini-play').setAttribute('aria-label', 'Pauziraj');
     document.getElementById('fp-play').setAttribute('aria-label', 'Pauziraj');
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    updateMediaPosition();
   };
   audio.onpause = () => {
     document.getElementById('mini-play').innerHTML = playerIcon('play');
     document.getElementById('fp-play').innerHTML = playerIcon('play');
     document.getElementById('mini-play').setAttribute('aria-label', 'Pusti');
     document.getElementById('fp-play').setAttribute('aria-label', 'Pusti');
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = stopRequested ? 'none' : 'paused';
+    updateMediaPosition();
   };
-  audio.onended = () => playNext(true);
+  audio.onended = () => {
+    playNext(true);
+    if ('mediaSession' in navigator && audio.ended) navigator.mediaSession.playbackState = 'paused';
+    updateMediaPosition();
+  };
 
   audio.ontimeupdate = () => {
     const ratio = audio.duration ? audio.currentTime / audio.duration : 0;
@@ -956,10 +1258,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('time-current').textContent = formatTime(audio.currentTime);
     document.getElementById('time-total').textContent = formatTime(audio.duration);
     drawWaveform(ratio);
+    updateMediaPosition();
   };
+  audio.ondurationchange = updateMediaPosition;
   audio.onerror = () => {
     document.getElementById('mini-play').innerHTML = playerIcon('play');
     document.getElementById('fp-play').innerHTML = playerIcon('play');
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
   };
 
   document.getElementById('waveform-canvas').onclick = (e) => {
@@ -1042,6 +1347,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('speed-slider').oninput = (e) => {
     audio.playbackRate = Number(e.target.value);
     document.getElementById('speed-val').textContent = `${audio.playbackRate.toFixed(2)}x`;
+    updateMediaPosition();
   };
   document.querySelectorAll('.eq-slider').forEach((sl) => {
     sl.oninput = (e) => {
@@ -1058,4 +1364,11 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (eqFilters[i]) eqFilters[i].gain.value = 0;
     });
   };
+
+  metadataRefreshPromise = refreshStoredMetadata().catch((error) => {
+    document.getElementById('library-progress').hidden = true;
+    renderAll();
+    console.error('Ažuriranje omota i metapodataka nije uspjelo:', error);
+    alert(`Ažuriranje omota i metapodataka nije uspjelo: ${error.message || error}`);
+  });
 });
