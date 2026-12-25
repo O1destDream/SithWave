@@ -1,12 +1,14 @@
-// ===== ZADANA VINIL SLIKA (KAD PJESMA NEMA COVER) =====
-const DEFAULT_VINYL_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
-  <rect width="300" height="300" fill="#05070a"/>
-  <circle cx="150" cy="150" r="128" fill="#2c2f36"/>
-  <circle cx="150" cy="150" r="46" fill="none" stroke="#05070a" stroke-width="5"/>
-  <circle cx="150" cy="150" r="16" fill="#05070a"/>
-</svg>`);
 const DEFAULT_ARTWORK = './Izgled.png';
+const PLAYER_ICONS = {
+  play: '<path fill="currentColor" stroke="none" d="m8 5 12 7-12 7z"/>',
+  pause: '<path fill="currentColor" stroke="none" d="M7 5h4v14H7zM15 5h4v14h-4z"/>',
+  heart: '<path d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/>',
+  heartFilled: '<path fill="currentColor" stroke="none" d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/>'
+};
+
+function playerIcon(name) {
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${PLAYER_ICONS[name]}</svg>`;
+}
 
 // ===== STANJE APLIKACIJE =====
 const state = {
@@ -237,55 +239,84 @@ async function parseAudioMetadata(file) {
 
 // ===== UČITAVANJE GLAZBE S MOBITELA =====
 async function handleFilesSelected(fileList) {
-  const audioFiles = Array.from(fileList).filter((f) => f.type.startsWith('audio/') || /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(f.name));
+  const audioFiles = Array.from(fileList).map((item) => item instanceof File
+    ? { file: item, path: item.webkitRelativePath || item.name }
+    : item
+  ).filter(({ file }) => file.type.startsWith('audio/') || /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(file.name));
   if (!audioFiles.length) {
+    renderAll();
     alert('Nisu pronađene podržane audio datoteke. Odaberite MP3, FLAC, M4A, WAV, OGG ili AAC pjesme.');
     return;
   }
 
-  const existingMap = new Map(state.songs.map((s) => [s.id, s]));
-  const changedSongs = [];
+  const existingIds = new Set(state.songs.map((song) => song.id));
   let addedTime = state.songs.reduce((max, song) => Math.max(max, song.addedAt || 0), 0) + 1;
+  const batchSize = 20;
+  const progress = document.getElementById('library-progress');
+  const subtitle = document.getElementById('context-subtitle');
+  const addButton = document.getElementById('btn-add-folder');
+  const buttonLabel = addButton.querySelector('span');
+  let addedCount = 0;
+  let processedCount = 0;
 
-  for (let index = 0; index < audioFiles.length; index++) {
-    const file = audioFiles[index];
-    const id = `${file.name}_${file.size}`;
-    if (existingMap.has(id)) {
-      const existingSong = existingMap.get(id);
-      existingSong.file = file;
-      changedSongs.push(existingSong);
-      continue;
-    }
-    const meta = await parseAudioMetadata(file);
-    const song = {
-      id,
-      file,
-      addedAt: addedTime++,
-      ...meta
-    };
-    existingMap.set(id, song);
-    changedSongs.push(song);
-    if (index % 25 === 0) {
-      document.getElementById('context-subtitle').textContent = `Učitavam ${index + 1} / ${audioFiles.length}...`;
+  addButton.disabled = true;
+  addButton.classList.add('is-loading');
+  buttonLabel.textContent = 'Uvoz u tijeku';
+  progress.max = audioFiles.length;
+  progress.value = 0;
+  progress.hidden = false;
+
+  try {
+    for (let start = 0; start < audioFiles.length; start += batchSize) {
+      const batch = [];
+      const batchFiles = audioFiles.slice(start, start + batchSize);
+
+      for (const entry of batchFiles) {
+        const { file, path } = entry;
+        const legacyId = `${file.name}_${file.size}`;
+        const id = `${path}_${file.size}_${file.lastModified || 0}`;
+        if (existingIds.has(id) || existingIds.has(legacyId)) continue;
+
+        const meta = await parseAudioMetadata(file);
+        const song = { id, file, addedAt: addedTime++, ...meta };
+        batch.push(song);
+        existingIds.add(id);
+      }
+
+      if (batch.length) {
+        await saveSongFiles(batch);
+        state.songs.push(...batch);
+        addedCount += batch.length;
+      }
+
+      processedCount += batchFiles.length;
+      progress.value = processedCount;
+      subtitle.textContent = `Provjereno ${processedCount} / ${audioFiles.length} · dodano ${addedCount}`;
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-  }
 
-  state.songs = Array.from(existingMap.values());
-  await saveSongFiles(changedSongs);
-  saveMeta();
-  renderAll();
+    if (addedCount) saveMeta();
+    renderAll();
+    if (!addedCount) alert('Sve pjesme iz odabrane mape već su u knjižnici.');
+  } finally {
+    progress.hidden = true;
+    addButton.disabled = false;
+    addButton.classList.remove('is-loading');
+    buttonLabel.textContent = 'Dodaj glazbu';
+  }
 }
 
-async function collectDirectoryAudioFiles(directoryHandle) {
+async function collectDirectoryAudioFiles(directoryHandle, parentPath = '') {
   const files = [];
   for await (const entry of directoryHandle.values()) {
+    const path = parentPath ? `${parentPath}/${entry.name}` : entry.name;
     if (entry.kind === 'directory') {
-      files.push(...await collectDirectoryAudioFiles(entry));
+      const nestedFiles = await collectDirectoryAudioFiles(entry, path);
+      nestedFiles.forEach((item) => files.push(item));
     } else if (entry.kind === 'file') {
       const file = await entry.getFile();
       if (file.type.startsWith('audio/') || /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(file.name)) {
-        files.push(file);
+        files.push({ file, path });
       }
     }
   }
@@ -304,10 +335,12 @@ async function selectMusicFolder() {
   }
   try {
     const directoryHandle = await window.showDirectoryPicker({ mode: 'read' });
+    document.getElementById('context-subtitle').textContent = 'Pretražujem mapu...';
     const files = await collectDirectoryAudioFiles(directoryHandle);
     await handleFilesSelected(files);
   } catch (error) {
     if (error.name === 'AbortError') return;
+    renderAll();
     console.error('Učitavanje glazbene mape nije uspjelo:', error);
     alert(`Učitavanje glazbe nije uspjelo: ${error.message || error}`);
   }
@@ -557,6 +590,36 @@ function updateStarHighlights() {
   });
 }
 
+function applyAlbumAccent(image) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 16;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return;
+  context.drawImage(image, 0, 0, 16, 16);
+  const pixels = context.getImageData(0, 0, 16, 16).data;
+  const totals = [0, 0, 0];
+  let samples = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    const channels = [pixels[index], pixels[index + 1], pixels[index + 2]];
+    const brightness = (channels[0] * 299 + channels[1] * 587 + channels[2] * 114) / 1000;
+    if (Math.max(...channels) - Math.min(...channels) < 28 || brightness < 42 || brightness > 238) continue;
+    channels.forEach((channel, channelIndex) => { totals[channelIndex] += channel; });
+    samples++;
+  }
+  if (samples < 8) {
+    document.documentElement.style.removeProperty('--album-accent');
+    document.documentElement.style.removeProperty('--album-glow');
+    return;
+  }
+  const average = totals.map((value) => value / samples);
+  const brightness = (average[0] * 299 + average[1] * 587 + average[2] * 114) / 1000;
+  const lift = brightness < 90 ? 90 - brightness : 0;
+  const color = average.map((channel) => Math.min(255, Math.round(channel + lift)));
+  document.documentElement.style.setProperty('--album-accent', `rgb(${color.join(' ')})`);
+  document.documentElement.style.setProperty('--album-glow', `rgba(${color.join(', ')}, 0.2)`);
+}
+
 function updatePlayerUI(song) {
   document.getElementById('mini-player').classList.remove('hidden');
   document.getElementById('mini-cover').src = song.cover;
@@ -564,6 +627,9 @@ function updatePlayerUI(song) {
   document.getElementById('mini-artist').textContent = song.artist;
 
   document.getElementById('fp-cover').src = song.cover;
+  const backdrop = document.getElementById('fp-backdrop-image');
+  backdrop.onload = () => applyAlbumAccent(backdrop);
+  backdrop.src = song.cover;
   document.getElementById('fp-title').textContent = song.title;
   document.getElementById('fp-artist').textContent = song.artist;
   const extraParts = [song.album !== 'Unknown' ? song.album : '', song.genre, song.year].filter(Boolean);
@@ -573,9 +639,12 @@ function updatePlayerUI(song) {
   document.getElementById('fp-source-name').textContent = sourceTitle;
 
   const isFav = state.favorites.has(song.id);
-  document.getElementById('mini-fav').textContent = isFav ? '♥' : '♡';
-  document.getElementById('fp-fav').textContent = isFav ? '♥' : '♡';
+  document.getElementById('mini-fav').innerHTML = playerIcon(isFav ? 'heartFilled' : 'heart');
+  document.getElementById('fp-fav').innerHTML = playerIcon(isFav ? 'heartFilled' : 'heart');
+  document.getElementById('mini-fav').classList.toggle('active', isFav);
   document.getElementById('fp-fav').classList.toggle('active', isFav);
+  document.getElementById('mini-fav').setAttribute('aria-label', isFav ? 'Ukloni iz favorita' : 'Dodaj u favorite');
+  document.getElementById('fp-fav').setAttribute('aria-label', isFav ? 'Ukloni iz favorita' : 'Dodaj u favorite');
 
   populateProfileSelectors();
 }
@@ -623,6 +692,20 @@ function getFilteredSongs() {
   return list;
 }
 
+function renderEmptyState(container, title, description, showImport = false) {
+  container.innerHTML = `
+    <div class="empty-state">
+      <div class="empty-state-mark">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+      </div>
+      <h3>${escapeHtml(title)}</h3>
+      <p>${escapeHtml(description)}</p>
+      ${showImport ? '<button id="empty-add-library" class="secondary-btn">Odaberi glazbenu mapu</button>' : ''}
+    </div>`;
+  const importButton = document.getElementById('empty-add-library');
+  if (importButton) importButton.onclick = selectMusicFolder;
+}
+
 function renderList() {
   const container = document.getElementById('list-container');
   const backBtn = document.getElementById('back-group-btn');
@@ -640,7 +723,9 @@ function renderList() {
       const pls = Object.values(state.playlists);
       titleEl.textContent = 'Moje playliste';
       subEl.textContent = `${pls.length} lista`;
-      container.innerHTML = pls.map((pl) => ` <div class="song-item" data-group="${escapeHtml(pl.id)}"> <img src="${DEFAULT_ARTWORK}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(pl.name)}</div> <div class="song-sub">${pl.songIds.length} pjesama</div> </div> </div>`).join('');
+      container.innerHTML = pls.length
+        ? pls.map((pl) => ` <div class="song-item" data-group="${escapeHtml(pl.id)}"> <img src="${DEFAULT_ARTWORK}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(pl.name)}</div> <div class="song-sub">${pl.songIds.length} pjesama</div> </div> </div>`).join('')
+        : '';
     } else {
       const key = state.tab === 'artists' ? 'artist' : state.tab === 'albums' ? 'album' : 'genre';
       const groups = new Map();
@@ -651,6 +736,9 @@ function renderList() {
       titleEl.textContent = state.tab === 'artists' ? 'Izvođači' : state.tab === 'albums' ? 'Albumi' : 'Žanrovi';
       subEl.textContent = `${groups.size} stavki`;
       container.innerHTML = Array.from(groups.entries()).map(([name, count]) => ` <div class="song-item" data-group="${escapeHtml(name)}"> <img src="${DEFAULT_ARTWORK}" alt="" /> <div class="song-meta"> <div class="song-title">${escapeHtml(name)}</div> <div class="song-sub">${count} pjesama</div> </div> </div>`).join('');
+    }
+    if (!container.innerHTML) {
+      renderEmptyState(container, state.songs.length ? 'Ovdje još nema sadržaja' : 'Dodaj svoju glazbu', state.songs.length ? 'Kad napraviš playlistu, pojavit će se ovdje.' : 'Odaberi mapu s glazbom. Pjesme će ostati spremljene i za offline slušanje.', !state.songs.length);
     }
     container.querySelectorAll('[data-group]').forEach((el) => {
       el.onclick = () => { state.selectedGroup = el.dataset.group; renderAll(); };
@@ -667,8 +755,19 @@ function renderList() {
 
   titleEl.textContent = state.selectedGroup
     ? (state.tab === 'playlists' ? state.playlists[state.selectedGroup]?.name : state.selectedGroup)
-    : document.querySelector(`.tab[data-tab="${state.tab}"]`).textContent;
+    : document.querySelector(`.tab[data-tab="${state.tab}"] span`).textContent;
   subEl.textContent = `${songs.length} pjesama`;
+
+  if (!songs.length) {
+    const hasLibrary = state.songs.length > 0;
+    renderEmptyState(
+      container,
+      hasLibrary ? 'Nema rezultata' : 'Dodaj svoju glazbu',
+      hasLibrary ? 'Pokušaj promijeniti pretragu ili odaberi drugu kategoriju.' : 'Odaberi mapu s glazbom. Pjesme će ostati spremljene i za offline slušanje.',
+      !hasLibrary
+    );
+    return;
+  }
 
   container.innerHTML = songs.map((s, idx) => `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${escapeHtml(s.artist)}${s.album !== 'Unknown' ? ' • ' + escapeHtml(s.album) : ''}</div> </div> ${profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : ''} </div>`).join('');
 
@@ -712,8 +811,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('sort-dir-btn').textContent = state.sortAsc ? '↑' : '↓';
   document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
   const loopBtn = document.getElementById('fp-loop');
-  loopBtn.textContent = state.loopMode === 'one' ? '🔂' : '🔁';
+  document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
   loopBtn.classList.toggle('active', state.loopMode !== 'off');
+  document.getElementById('mini-play').innerHTML = playerIcon('play');
+  document.getElementById('fp-play').innerHTML = playerIcon('play');
   renderAll();
 
   document.getElementById('btn-add-folder').onclick = selectMusicFolder;
@@ -721,6 +822,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     try {
       await handleFilesSelected(e.target.files);
     } catch (error) {
+      renderAll();
       console.error('Učitavanje odabranih pjesama nije uspjelo:', error);
       alert(`Učitavanje pjesama nije uspjelo: ${error.message || error}`);
     } finally {
@@ -835,12 +937,16 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('fp-prev').onclick = playPrev;
 
   audio.onplay = () => {
-    document.getElementById('mini-play').textContent = '⏸';
-    document.getElementById('fp-play').textContent = '⏸';
+    document.getElementById('mini-play').innerHTML = playerIcon('pause');
+    document.getElementById('fp-play').innerHTML = playerIcon('pause');
+    document.getElementById('mini-play').setAttribute('aria-label', 'Pauziraj');
+    document.getElementById('fp-play').setAttribute('aria-label', 'Pauziraj');
   };
   audio.onpause = () => {
-    document.getElementById('mini-play').textContent = '▶';
-    document.getElementById('fp-play').textContent = '▶';
+    document.getElementById('mini-play').innerHTML = playerIcon('play');
+    document.getElementById('fp-play').innerHTML = playerIcon('play');
+    document.getElementById('mini-play').setAttribute('aria-label', 'Pusti');
+    document.getElementById('fp-play').setAttribute('aria-label', 'Pusti');
   };
   audio.onended = () => playNext(true);
 
@@ -852,8 +958,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     drawWaveform(ratio);
   };
   audio.onerror = () => {
-    document.getElementById('mini-play').textContent = '▶';
-    document.getElementById('fp-play').textContent = '▶';
+    document.getElementById('mini-play').innerHTML = playerIcon('play');
+    document.getElementById('fp-play').innerHTML = playerIcon('play');
   };
 
   document.getElementById('waveform-canvas').onclick = (e) => {
@@ -877,14 +983,17 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('fp-shuffle').onclick = (e) => {
     state.shuffle = !state.shuffle;
-    e.target.classList.toggle('active', state.shuffle);
+    e.currentTarget.classList.toggle('active', state.shuffle);
     saveMeta();
   };
   document.getElementById('fp-loop').onclick = (e) => {
     const modes = ['all', 'one', 'off'];
     state.loopMode = modes[(modes.indexOf(state.loopMode) + 1) % 3];
-    e.target.textContent = state.loopMode === 'one' ? '🔂' : '🔁';
-    e.target.classList.toggle('active', state.loopMode !== 'off');
+    document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
+    e.currentTarget.classList.toggle('active', state.loopMode !== 'off');
+    const loopLabel = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
+    e.currentTarget.title = loopLabel;
+    e.currentTarget.setAttribute('aria-label', loopLabel);
     saveMeta();
   };
 

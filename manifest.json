@@ -4,8 +4,8 @@
     "description": "Osobni glazbeni player s pametnim težinskim miješanjem",
     "start_url": "./index.html",
     "display": "standalone",
-    "background_color": "#05070a",
-    "theme_color": "#05070a",
+    "background_color": "#090c12",
+    "theme_color": "#090c12",
     "orientation": "portrait",
     "icons": [
         {
