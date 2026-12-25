@@ -2,6 +2,7 @@ package hr.sithwave.player;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -185,7 +186,15 @@ public class MainActivity extends Activity {
     private void openFolderPicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent, REQUEST_MUSIC_FOLDER);
+        try {
+            startActivityForResult(intent, REQUEST_MUSIC_FOLDER);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            android.util.Log.e("SithWave", "Could not open the Android music-folder picker.", error);
+            if (webView != null) {
+                String message = JSONObject.quote("Android ne može otvoriti odabir glazbene mape. Provjeri sistemsku aplikaciju Datoteke.");
+                webView.evaluateJavascript("window.onNativeFolderError&&window.onNativeFolderError(" + message + ")", null);
+            }
+        }
     }
 
     @Override

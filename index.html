@@ -138,7 +138,8 @@
                     </div>
                     <div class="context-controls">
                         <select id="context-profile-select" title="Profil učestalosti za ovaj popis"></select>
-                        <button id="btn-new-playlist" class="secondary-btn" hidden>+ Nova lista</button>
+                        <button id="btn-edit-playlist" class="secondary-btn playlist-edit-btn" hidden>Dodaj pjesme</button>
+                        <button id="btn-new-playlist" class="secondary-btn" title="Stvori novu playlistu" hidden>+ Nova</button>
                         <button id="btn-play-context" class="play-all-btn">
                             <svg class="icon" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z" /></svg>
                             <span>Pusti sve</span>
@@ -153,7 +154,9 @@
         <nav id="alphabet-index" class="alphabet-index" aria-label="Abecedni odabir" hidden></nav>
 
         <div id="mini-player" class="mini-player hidden">
-            <div class="mini-progress" id="mini-progress-bar"></div>
+            <div id="mini-progress-track" class="mini-progress-track" role="slider" tabindex="0" aria-label="Položaj u pjesmi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="mini-progress" id="mini-progress-bar"></div>
+            </div>
             <div class="mini-content" id="open-full-player">
                 <img id="mini-cover" src="" alt="Naslovnica albuma" />
                 <div class="mini-text">
@@ -199,7 +202,7 @@
 
             <!-- ZVUČNI VALOVI (WAVEFORM) + VRIJEME -->
             <div class="waveform-section">
-                <canvas id="waveform-canvas" width="600" height="90"></canvas>
+                <canvas id="waveform-canvas" width="600" height="90" role="slider" tabindex="0" aria-label="Položaj u pjesmi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
                 <div class="time-row">
                     <span id="time-current">0:00</span>
                     <span id="time-total">0:00</span>
@@ -269,8 +272,36 @@
                     <input type="text" id="quick-pl-name" placeholder="Nova playlista..." />
                     <button id="quick-pl-create" class="primary-pill-btn">Dodaj</button>
                 </div>
+                <button id="quick-pl-open-editor" class="secondary-btn">Stvori playlistu i odaberi pjesme</button>
                 <div class="modal-actions">
                     <button id="close-pl-modal" class="secondary-btn">Zatvori</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="modal-playlist-editor" class="modal hidden">
+            <div class="modal-card playlist-editor-card">
+                <h3 id="playlist-editor-title">Nova playlista</h3>
+                <label for="playlist-editor-name">Naziv playliste</label>
+                <input type="text" id="playlist-editor-name" maxlength="80" placeholder="Upiši naziv..." required />
+                <div class="playlist-cover-picker">
+                    <div class="playlist-cover-actions">
+                        <label class="secondary-btn" for="playlist-cover-file">Odaberi sliku (nije obavezno)</label>
+                        <input type="file" id="playlist-cover-file" accept="image/*" hidden />
+                        <button type="button" id="playlist-cover-remove" class="tiny-btn" hidden>Ukloni sliku</button>
+                    </div>
+                    <img id="playlist-cover-preview" class="playlist-cover-preview" alt="Pregled omota playliste" hidden />
+                    <span class="backup-note">Ako ne odabereš sliku, koristit će se omot pjesme iz playliste.</span>
+                </div>
+                <div class="playlist-song-picker-heading">
+                    <label for="playlist-song-search">Pjesme</label>
+                    <span id="playlist-song-count">0 odabrano</span>
+                </div>
+                <input type="text" id="playlist-song-search" placeholder="Filtriraj pjesme..." />
+                <div id="playlist-song-options" class="playlist-song-options"></div>
+                <div class="modal-actions">
+                    <button id="cancel-playlist-editor" class="secondary-btn">Odustani</button>
+                    <button id="save-playlist-editor" class="primary-pill-btn">Spremi playlistu</button>
                 </div>
             </div>
         </div>

@@ -828,8 +828,9 @@ public class PlaybackService extends Service {
     }
 
     private String loopLabel() {
-        if (loopMode.equals("one")) return "Ponavljaj sve pjesme";
-        return loopMode.equals("all") ? "Isključi ponavljanje" : "Uključi ponavljanje";
+        if (loopMode.equals("all")) return "Ponavljaj ovu pjesmu";
+        if (loopMode.equals("one")) return "Isključi ponavljanje";
+        return "Uključi ponavljanje";
     }
 
     private void sendWebEvent(String action, boolean value) {
