@@ -6,7 +6,7 @@ const DEFAULT_VINYL_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
   <circle cx="150" cy="150" r="46" fill="none" stroke="#05070a" stroke-width="5"/>
   <circle cx="150" cy="150" r="16" fill="#05070a"/>
 </svg>`);
-const DEFAULT_ARTWORK = './default-artwork.png';
+const DEFAULT_ARTWORK = './Izgled.png';
 
 // ===== STANJE APLIKACIJE =====
 const state = {
@@ -52,22 +52,27 @@ function openDB() {
   });
 }
 
-function saveSongFiles() {
-  if (!db) return;
-  const tx = db.transaction('files', 'readwrite');
-  const store = tx.objectStore('files');
-  state.songs.forEach((song) => {
-    store.put({
-      id: song.id,
-      file: song.file,
-      addedAt: song.addedAt,
-      title: song.title,
-      artist: song.artist,
-      album: song.album,
-      genre: song.genre,
-      year: song.year,
-      coverBlob: song.coverBlob || null
+function saveSongFiles(songs) {
+  if (!db) return Promise.reject(new Error('Lokalna baza pjesama nije dostupna.'));
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('files', 'readwrite');
+    const store = tx.objectStore('files');
+    songs.forEach((song) => {
+      store.put({
+        id: song.id,
+        file: song.file,
+        addedAt: song.addedAt,
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        genre: song.genre,
+        year: song.year,
+        coverBlob: song.coverBlob || null
+      });
     });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Spremanje pjesama nije uspjelo.'));
+    tx.onabort = () => reject(tx.error || new Error('Spremanje pjesama je prekinuto.'));
   });
 }
 
@@ -233,30 +238,74 @@ async function parseAudioMetadata(file) {
 // ===== UČITAVANJE GLAZBE S MOBITELA =====
 async function handleFilesSelected(fileList) {
   const audioFiles = Array.from(fileList).filter((f) => f.type.startsWith('audio/') || /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(f.name));
-  if (!audioFiles.length) return;
+  if (!audioFiles.length) {
+    alert('Nisu pronađene podržane audio datoteke. Odaberite MP3, FLAC, M4A, WAV, OGG ili AAC pjesme.');
+    return;
+  }
 
   const existingMap = new Map(state.songs.map((s) => [s.id, s]));
+  const changedSongs = [];
   let addedTime = state.songs.reduce((max, song) => Math.max(max, song.addedAt || 0), 0) + 1;
 
-  for (const file of audioFiles) {
+  for (let index = 0; index < audioFiles.length; index++) {
+    const file = audioFiles[index];
     const id = `${file.name}_${file.size}`;
     if (existingMap.has(id)) {
-      existingMap.get(id).file = file;
+      const existingSong = existingMap.get(id);
+      existingSong.file = file;
+      changedSongs.push(existingSong);
       continue;
     }
     const meta = await parseAudioMetadata(file);
-    existingMap.set(id, {
+    const song = {
       id,
       file,
       addedAt: addedTime++,
       ...meta
-    });
+    };
+    existingMap.set(id, song);
+    changedSongs.push(song);
+    if (index % 25 === 0) {
+      document.getElementById('context-subtitle').textContent = `Učitavam ${index + 1} / ${audioFiles.length}...`;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
 
   state.songs = Array.from(existingMap.values());
-  saveSongFiles();
+  await saveSongFiles(changedSongs);
   saveMeta();
   renderAll();
+}
+
+async function collectDirectoryAudioFiles(directoryHandle) {
+  const files = [];
+  for await (const entry of directoryHandle.values()) {
+    if (entry.kind === 'directory') {
+      files.push(...await collectDirectoryAudioFiles(entry));
+    } else if (entry.kind === 'file') {
+      const file = await entry.getFile();
+      if (file.type.startsWith('audio/') || /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(file.name)) {
+        files.push(file);
+      }
+    }
+  }
+  return files;
+}
+
+async function selectMusicFolder() {
+  if (typeof window.showDirectoryPicker !== 'function') {
+    document.getElementById('file-input').click();
+    return;
+  }
+  try {
+    const directoryHandle = await window.showDirectoryPicker({ mode: 'read' });
+    const files = await collectDirectoryAudioFiles(directoryHandle);
+    await handleFilesSelected(files);
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.error('Učitavanje glazbene mape nije uspjelo:', error);
+    alert(`Učitavanje glazbe nije uspjelo: ${error.message || error}`);
+  }
 }
 
 // ===== AUDIO ENGINE, EQUALIZER I BRZINA =====
@@ -659,8 +708,17 @@ window.addEventListener('DOMContentLoaded', async () => {
   loopBtn.classList.toggle('active', state.loopMode !== 'off');
   renderAll();
 
-  document.getElementById('btn-add-folder').onclick = () => document.getElementById('file-input').click();
-  document.getElementById('file-input').onchange = (e) => handleFilesSelected(e.target.files);
+  document.getElementById('btn-add-folder').onclick = selectMusicFolder;
+  document.getElementById('file-input').onchange = async (e) => {
+    try {
+      await handleFilesSelected(e.target.files);
+    } catch (error) {
+      console.error('Učitavanje odabranih pjesama nije uspjelo:', error);
+      alert(`Učitavanje pjesama nije uspjelo: ${error.message || error}`);
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.onclick = () => {
