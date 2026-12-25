@@ -1,0 +1,18 @@
+{
+    "name": "SithWave",
+    "short_name": "SithWave",
+    "description": "Osobni glazbeni player s pametnim težinskim miješanjem",
+    "start_url": "./index.html",
+    "display": "standalone",
+    "background_color": "#05070a",
+    "theme_color": "#05070a",
+    "orientation": "portrait",
+    "icons": [
+        {
+            "src": "icon.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable"
+        }
+    ]
+}

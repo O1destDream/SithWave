@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="hr">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#05070a" />
+    <title>SithWave</title>
+    <link rel="manifest" href="manifest.json" />
+    <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+    <div id="app">
+        <!-- GORNJA TRAKA -->
+        <header class="top-bar">
+            <div class="brand">
+                <span class="brand-dot"></span>
+                <h1>SithWave</h1>
+            </div>
+            <div class="top-actions">
+                <button id="btn-eq" class="icon-btn" title="Equalizer i brzina">🎛</button>
+                <button id="btn-add-folder" class="primary-pill-btn" title="Učitaj ili osvježi mapu">+ Glazba</button>
+                <input type="file" id="file-input" webkitdirectory directory multiple accept="audio/*" hidden />
+            </div>
+        </header>
+
+        <!-- GLAVNI SADRŽAJ -->
+        <main id="main-view">
+            <!-- NAVIGACIJA KARTICA -->
+            <nav class="tabs-scroll" id="category-tabs">
+                <button class="tab active" data-tab="all">Sve pjesme</button>
+                <button class="tab" data-tab="favorites">Favoriti</button>
+                <button class="tab" data-tab="recent">Nedavno</button>
+                <button class="tab" data-tab="playlists">Playliste</button>
+                <button class="tab" data-tab="artists">Izvođači</button>
+                <button class="tab" data-tab="albums">Albumi</button>
+                <button class="tab" data-tab="genres">Žanrovi</button>
+            </nav>
+
+            <!-- TRAKA ZA PRETRAGU, SORTIRANJE I PRIKAZ -->
+            <section class="toolbar">
+                <div class="search-box">
+                    <span>🔍</span>
+                    <input type="text" id="search-input" placeholder="Traži pjesmu, izvođača, album..." />
+                    <button id="clear-search" hidden>✕</button>
+                </div>
+                <div class="sort-view-row">
+                    <select id="sort-select" aria-label="Sortiraj po">
+                        <option value="title">Ime</option>
+                        <option value="artist">Izvođač</option>
+                        <option value="album">Album</option>
+                        <option value="rating">Ocjena</option>
+                        <option value="added">Najnovije dodano</option>
+                        <option value="genre">Žanr</option>
+                        <option value="year">Godina</option>
+                    </select>
+                    <button id="sort-dir-btn" class="icon-btn-sm" title="Obrni redoslijed">↑</button>
+                    <button id="view-mode-btn" class="icon-btn-sm" title="Promijeni prikaz">☰</button>
+                </div>
+            </section>
+
+            <!-- KONTROLNA TRAKA ZA AKTIVNI POPIS / PLAYLISTU -->
+            <section class="context-bar" id="context-bar">
+                <div class="context-info">
+                    <button id="back-group-btn" class="icon-btn-sm" hidden>←</button>
+                    <div>
+                        <h2 id="context-title">Sve pjesme</h2>
+                        <span id="context-subtitle">0 pjesama</span>
+                    </div>
+                </div>
+                <div class="context-controls">
+                    <select id="context-profile-select" title="Profil učestalosti za ovaj popis"></select>
+                    <button id="btn-new-playlist" class="secondary-btn" hidden>+ Nova lista</button>
+                    <button id="btn-play-context" class="play-all-btn">▶ Pusti</button>
+                </div>
+            </section>
+
+            <!-- POPIS PJESAMA ILI GRUPA -->
+            <section id="list-container" class="list-view-cards"></section>
+        </main>
+
+        <!-- MINI PLAYER NA DNU EKRANA -->
+        <div id="mini-player" class="mini-player hidden">
+            <div class="mini-progress" id="mini-progress-bar"></div>
+            <div class="mini-content" id="open-full-player">
+                <img id="mini-cover" src="" alt="Cover" />
+                <div class="mini-text">
+                    <div id="mini-title" class="marquee-text">Odaberi pjesmu</div>
+                    <div id="mini-artist">Unknown</div>
+                </div>
+            </div>
+            <div class="mini-btns">
+                <button id="mini-fav" class="icon-btn">♡</button>
+                <button id="mini-prev" class="icon-btn">⏮</button>
+                <button id="mini-play" class="icon-btn play-circle">▶</button>
+                <button id="mini-next" class="icon-btn">⏭</button>
+            </div>
+        </div>
+
+        <!-- PUNI EKRAN PLAYERA (NOW PLAYING) -->
+        <div id="full-player" class="full-player hidden">
+            <div class="fp-header">
+                <button id="close-full-player" class="icon-btn">⌄</button>
+                <div class="fp-source">
+                    <small>SVIRA IZ</small>
+                    <span id="fp-source-name">Sve pjesme</span>
+                </div>
+                <button id="fp-add-to-pl" class="icon-btn" title="Dodaj u playlistu">＋</button>
+            </div>
+
+            <div class="fp-art-wrap">
+                <img id="fp-cover" src="" alt="Album Art" />
+            </div>
+
+            <div class="fp-meta-row">
+                <div class="fp-meta-text">
+                    <h2 id="fp-title">Naziv pjesme</h2>
+                    <p id="fp-artist">Unknown</p>
+                    <small id="fp-extra"></small>
+                </div>
+                <button id="fp-fav" class="fav-big-btn">♡</button>
+            </div>
+
+            <!-- ZVUČNI VALOVI (WAVEFORM) + VRIJEME -->
+            <div class="waveform-section">
+                <canvas id="waveform-canvas" width="600" height="90"></canvas>
+                <div class="time-row">
+                    <span id="time-current">0:00</span>
+                    <span id="time-total">0:00</span>
+                </div>
+            </div>
+
+            <!-- VAŠ SUSTAV PROFILA I ZVJEZDICA (1-5) -->
+            <div class="rating-panel">
+                <div class="rating-mode-row">
+                    <label for="fp-profile-select">Način ponavljanja:</label>
+                    <select id="fp-profile-select"></select>
+                    <button id="btn-create-profile" class="tiny-btn" title="Stvori novi način">+ Novi</button>
+                </div>
+                <div id="stars-container" class="stars-row">
+                    <button class="star-btn" data-val="1">1 ★</button>
+                    <button class="star-btn" data-val="2">2 ★</button>
+                    <button class="star-btn" data-val="3">3 ★</button>
+                    <button class="star-btn" data-val="4">4 ★</button>
+                    <button class="star-btn" data-val="5">5 ★</button>
+                </div>
+            </div>
+
+            <!-- GLAVNE KONTROLE REPRODUKCIJE -->
+            <div class="fp-controls">
+                <button id="fp-shuffle" class="ctrl-btn active" title="Pametni Shuffle">🔀</button>
+                <button id="fp-prev" class="ctrl-btn">⏮</button>
+                <button id="fp-play" class="ctrl-play-main">▶</button>
+                <button id="fp-next" class="ctrl-btn">⏭</button>
+                <button id="fp-loop" class="ctrl-btn" title="Ponavljanje">🔁</button>
+            </div>
+        </div>
+
+        <!-- MODAL: NOVI PROFIL OCJENA -->
+        <div id="modal-profile" class="modal hidden">
+            <div class="modal-card">
+                <h3>Novi način (profil) ocjena</h3>
+                <input type="text" id="new-profile-name" placeholder="Naziv (npr. Auto, Trening, Chill)..." />
+                <label>Početne ocjene za sve pjesme:</label>
+                <select id="new-profile-init">
+                    <option value="copy">Kopiraj iz trenutnog moda</option>
+                    <option value="3">Sve na 3 (Uobičajeno)</option>
+                    <option value="1">Sve na 1 (Rijetko)</option>
+                    <option value="5">Sve na 5 (Često)</option>
+                </select>
+                <div class="modal-actions">
+                    <button id="cancel-profile" class="secondary-btn">Odustani</button>
+                    <button id="save-profile" class="primary-pill-btn">Stvori</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: DODAJ U PLAYLISTU -->
+        <div id="modal-playlist" class="modal hidden">
+            <div class="modal-card">
+                <h3>Dodaj pjesmu u playlistu</h3>
+                <div id="modal-pl-list" class="modal-list"></div>
+                <div class="inline-create">
+                    <input type="text" id="quick-pl-name" placeholder="Nova playlista..." />
+                    <button id="quick-pl-create" class="primary-pill-btn">Dodaj</button>
+                </div>
+                <div class="modal-actions">
+                    <button id="close-pl-modal" class="secondary-btn">Zatvori</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: EQUALIZER, TON I BRZINA -->
+        <div id="modal-eq" class="modal hidden">
+            <div class="modal-card">
+                <h3>Zvuk, Brzina i Equalizer</h3>
+                <div class="slider-group">
+                    <label>Brzina reprodukcije: <strong id="speed-val">1.00x</strong></label>
+                    <input type="range" id="speed-slider" min="0.5" max="1.75" step="0.05" value="1" />
+                </div>
+                <div class="eq-bands">
+                    <div class="eq-band">
+                        <input type="range" class="eq-slider" data-band="0" min="-12" max="12" value="0" />
+                        <span>60Hz</span>
+                    </div>
+                    <div class="eq-band">
+                        <input type="range" class="eq-slider" data-band="1" min="-12" max="12" value="0" />
+                        <span>230Hz</span>
+                    </div>
+                    <div class="eq-band">
+                        <input type="range" class="eq-slider" data-band="2" min="-12" max="12" value="0" />
+                        <span>910Hz</span>
+                    </div>
+                    <div class="eq-band">
+                        <input type="range" class="eq-slider" data-band="3" min="-12" max="12" value="0" />
+                        <span>3.6kHz</span>
+                    </div>
+                    <div class="eq-band">
+                        <input type="range" class="eq-slider" data-band="4" min="-12" max="12" value="0" />
+                        <span>14kHz</span>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button id="reset-eq" class="secondary-btn">Resetiraj</button>
+                    <button id="close-eq" class="primary-pill-btn">Gotovo</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+
+</html>
