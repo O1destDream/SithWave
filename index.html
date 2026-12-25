@@ -55,6 +55,10 @@
                         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></svg>
                         <span>Nedavno</span>
                     </button>
+                    <button class="tab" data-tab="most-played">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M4 19V9m5 10V5m5 14v-7m6 7V3" /></svg>
+                        <span>Najslušanije</span>
+                    </button>
                 </div>
                 <span class="nav-section-label nav-section-spaced">PREGLED</span>
                 <div class="nav-links">
@@ -83,20 +87,27 @@
 
             <main id="main-view">
                 <section class="toolbar">
-                    <div class="search-box">
-                        <svg class="icon search-icon" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
-                        <input type="text" id="search-input" placeholder="Pretraži pjesme, izvođače i albume" />
-                        <button id="clear-search" class="clear-search" title="Očisti pretragu" aria-label="Očisti pretragu" hidden>
-                            <svg class="icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                    <div class="toolbar-search-row">
+                        <div class="search-box">
+                            <svg class="icon search-icon" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
+                            <input type="text" id="search-input" placeholder="Pretraži pjesme, izvođače i albume" />
+                            <button id="clear-search" class="clear-search" title="Očisti pretragu" aria-label="Očisti pretragu" hidden>
+                                <svg class="icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                            </button>
+                        </div>
+                        <button id="mobile-options-toggle" class="mobile-options-toggle" aria-expanded="false" aria-controls="sort-options">
+                            <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg>
+                            <span>Filteri</span>
                         </button>
                     </div>
-                    <div class="sort-view-row">
+                    <div class="sort-view-row" id="sort-options">
                         <label class="sort-label" for="sort-select">Sortiraj</label>
                         <select id="sort-select" aria-label="Sortiraj po">
                             <option value="title">Ime</option>
                             <option value="artist">Izvođač</option>
                             <option value="album">Album</option>
                             <option value="rating">Ocjena</option>
+                            <option value="plays">Broj slušanja</option>
                             <option value="added">Najnovije dodano</option>
                             <option value="genre">Žanr</option>
                             <option value="year">Godina</option>

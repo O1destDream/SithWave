@@ -5,6 +5,11 @@ const PLAYER_ICONS = {
   heart: '<path d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/>',
   heartFilled: '<path fill="currentColor" stroke="none" d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/>'
 };
+document.getElementById('mobile-options-toggle').onclick = (e) => {
+  const toolbar = document.querySelector('.toolbar');
+  const expanded = toolbar.classList.toggle('filters-open');
+  e.currentTarget.setAttribute('aria-expanded', String(expanded));
+};
 
 function playerIcon(name) {
   return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${PLAYER_ICONS[name]}</svg>`;
@@ -72,6 +77,7 @@ function saveSongFiles(songs) {
         genre: song.genre,
         year: song.year,
         coverBlob: song.coverBlob || null,
+        playCount: song.playCount || 0,
         metadataVersion: song.metadataVersion || METADATA_VERSION
       });
     });
@@ -108,6 +114,7 @@ function loadSongFiles() {
           year: record.year || '',
           cover,
           coverBlob: record.coverBlob || null,
+          playCount: Number.isFinite(record.playCount) ? record.playCount : 0,
           metadataVersion: record.metadataVersion || 0
         };
       }).filter(Boolean);
@@ -485,7 +492,7 @@ async function handleFilesSelected(fileList) {
         }
 
         const meta = await parseAudioMetadata(file);
-        const song = { id, file, addedAt: addedTime++, metadataVersion: METADATA_VERSION, ...meta };
+        const song = { id, file, addedAt: addedTime++, playCount: 0, metadataVersion: METADATA_VERSION, ...meta };
         batch.push(song);
         existingById.set(id, song);
         addedCount++;
@@ -607,6 +614,7 @@ async function selectMusicFolder() {
 // ===== AUDIO ENGINE, EQUALIZER I BRZINA =====
 const audio = new Audio();
 audio.crossOrigin = 'anonymous';
+audio.preload = 'auto';
 let audioCtx, sourceNode, eqFilters = [];
 let currentAudioUrl = null;
 
@@ -729,8 +737,7 @@ function pickNextWeightedIndex() {
 // ===== REPRODUKCIJA I KONTROLE =====
 async function playSongAt(index, pushHistory = true) {
   if (index < 0 || index >= state.currentQueue.length) return;
-  initAudioGraph();
-  if (audioCtx.state === 'suspended') await audioCtx.resume();
+  if (audioCtx && audioCtx.state === 'suspended') await audioCtx.resume();
 
   const song = state.currentQueue[index];
   if (pushHistory && state.currentIndex >= 0 && state.currentQueue[state.currentIndex]) {
@@ -750,13 +757,22 @@ async function playSongAt(index, pushHistory = true) {
     return;
   }
 
+  song.playCount = (song.playCount || 0) + 1;
+  updatePlayerUI(song);
+  updateMediaSession(song);
+  let playCountSaveError = null;
+  try {
+    await saveSongFiles([song]);
+  } catch (error) {
+    playCountSaveError = error;
+    console.error(`Broj slušanja pjesme "${song.title}" nije spremljen.`, error);
+  }
   state.recent = [song.id, ...state.recent.filter((id) => id !== song.id)].slice(0, 100);
   saveMeta();
 
-  updatePlayerUI(song);
-  updateMediaSession(song);
   buildWaveform(song.file);
   renderList();
+  if (playCountSaveError) document.getElementById('context-subtitle').textContent = 'Broj slušanja nije spremljen';
 }
 
 function playNext(auto = false) {
@@ -836,7 +852,12 @@ function updateMediaSession(song) {
     stop: stopPlayback,
     previoustrack: playPrev,
     nexttrack: () => playNext(false),
-    seekto: (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; },
+    seekto: (d) => {
+      if (!Number.isFinite(d.seekTime) || !Number.isFinite(audio.duration)) return;
+      const target = Math.max(0, Math.min(audio.duration, d.seekTime));
+      if (d.fastSeek && typeof audio.fastSeek === 'function') audio.fastSeek(target);
+      else audio.currentTime = target;
+    },
     seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); },
     seekforward: (d) => { if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + (d.seekOffset || 10)); }
   };
@@ -939,6 +960,32 @@ function updatePlayerUI(song) {
   populateProfileSelectors();
 }
 
+function showFullPlayer(pushHistory = true) {
+  const player = document.getElementById('full-player');
+  if (!player.classList.contains('hidden')) return;
+  player.classList.remove('hidden');
+  if (pushHistory) history.pushState({ sithWaveView: 'player' }, '', location.href);
+}
+
+function hideFullPlayer(fromHistory = false) {
+  const player = document.getElementById('full-player');
+  if (player.classList.contains('hidden')) return;
+  player.classList.add('hidden');
+  if (!fromHistory && history.state?.sithWaveView === 'player') history.back();
+}
+
+function showAllSongs() {
+  state.tab = 'all';
+  state.selectedGroup = null;
+  state.search = '';
+  document.getElementById('search-input').value = '';
+  document.getElementById('clear-search').hidden = true;
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.tab === 'all');
+  });
+  renderAll();
+}
+
 // ===== FILTRIRANJE, SORTIRANJE I PRIKAZ KNJIŽNICE =====
 function getFilteredSongs() {
   let list = [...state.songs];
@@ -975,6 +1022,7 @@ function getFilteredSongs() {
       let res = 0;
       if (state.sortBy === 'rating') res = getSongRating(a.id) - getSongRating(b.id);
       else if (state.sortBy === 'added') res = a.addedAt - b.addedAt;
+      else if (state.sortBy === 'plays') res = (a.playCount || 0) - (b.playCount || 0);
       else res = String(a[state.sortBy] || '').localeCompare(String(b[state.sortBy] || ''), 'hr');
       return state.sortAsc ? res : -res;
     });
@@ -1061,7 +1109,11 @@ function renderList() {
 
   container.innerHTML = songs.map((s, idx) => {
     const details = [s.artist, s.album !== 'Unknown' ? s.album : '', s.genre, s.year].filter(Boolean);
-    return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : ''} </div>`;
+    const playCount = s.playCount || 0;
+    const badge = state.tab === 'most-played'
+      ? `<span class="song-badge">${playCount} ${playCount === 1 ? 'slušanje' : 'slušanja'}</span>`
+      : profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : '';
+    return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${badge} </div>`;
   }).join('');
 
   container.querySelectorAll('[data-idx]').forEach((el) => {
@@ -1131,6 +1183,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       tab.classList.add('active');
       state.tab = tab.dataset.tab;
       state.selectedGroup = null;
+      if (state.tab === 'most-played') {
+        state.sortBy = 'plays';
+        state.sortAsc = false;
+        document.getElementById('sort-select').value = 'plays';
+        document.getElementById('sort-dir-btn').textContent = '↓';
+        saveMeta();
+      }
       renderAll();
     };
   });
@@ -1302,8 +1361,17 @@ window.addEventListener('DOMContentLoaded', async () => {
     saveMeta();
   };
 
-  document.getElementById('open-full-player').onclick = () => document.getElementById('full-player').classList.remove('hidden');
-  document.getElementById('close-full-player').onclick = () => document.getElementById('full-player').classList.add('hidden');
+  document.getElementById('open-full-player').onclick = () => showFullPlayer();
+  document.getElementById('close-full-player').onclick = () => hideFullPlayer();
+  window.addEventListener('popstate', (event) => {
+    const player = document.getElementById('full-player');
+    if (event.state?.sithWaveView === 'player') {
+      showFullPlayer(false);
+    } else if (!player.classList.contains('hidden')) {
+      hideFullPlayer(true);
+      showAllSongs();
+    }
+  });
 
   const openPlModal = () => {
     const song = state.currentQueue[state.currentIndex];
@@ -1352,6 +1420,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('.eq-slider').forEach((sl) => {
     sl.oninput = (e) => {
       initAudioGraph();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch((error) => console.error('Equalizer nije se mogao uključiti.', error));
+      }
       eqFilters[Number(e.target.dataset.band)].gain.value = Number(e.target.value);
     };
   });

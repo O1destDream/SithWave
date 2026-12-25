@@ -350,6 +350,12 @@ select:focus-visible {
   padding: 26px clamp(20px, 3vw, 44px) 20px;
 }
 
+.toolbar-search-row {
+  display: flex;
+  width: min(100%, 510px);
+  min-width: 0;
+}
+
 .search-box {
   display: flex;
   width: min(100%, 510px);
@@ -362,6 +368,14 @@ select:focus-visible {
   background: rgba(18, 24, 33, 0.86);
   color: var(--text-muted);
   transition: border-color 160ms ease, background 160ms ease;
+}
+
+.toolbar-search-row .search-box {
+  width: 100%;
+}
+
+.mobile-options-toggle {
+  display: none;
 }
 
 .search-box:focus-within {
@@ -1260,8 +1274,8 @@ select {
 
 @media (max-width: 700px) {
   .top-bar {
-    min-height: 66px;
-    padding: max(8px, env(safe-area-inset-top)) 15px 8px;
+    min-height: 58px;
+    padding: max(6px, env(safe-area-inset-top)) 12px 6px;
   }
 
   .brand-mark {
@@ -1365,8 +1379,13 @@ select {
   .toolbar {
     align-items: stretch;
     flex-direction: column;
-    gap: 11px;
-    padding: 15px 15px 13px;
+    gap: 7px;
+    padding: 10px 12px 8px;
+  }
+
+  .toolbar-search-row {
+    width: 100%;
+    gap: 7px;
   }
 
   .search-box {
@@ -1375,8 +1394,35 @@ select {
     border-radius: 12px;
   }
 
+  .mobile-options-toggle {
+    display: flex;
+    min-width: 43px;
+    min-height: 43px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: rgba(24, 32, 44, 0.78);
+    color: var(--text-soft);
+    font-size: 0.72rem;
+    font-weight: 620;
+    cursor: pointer;
+  }
+
+  .mobile-options-toggle .icon {
+    width: 16px;
+    height: 16px;
+  }
+
   .sort-view-row {
+    display: none;
     justify-content: flex-end;
+  }
+
+  .toolbar.filters-open .sort-view-row {
+    display: flex;
   }
 
   #sort-select {
@@ -1393,15 +1439,17 @@ select {
   }
 
   .context-bar {
-    min-height: 92px;
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 13px;
-    padding: 15px;
+    min-height: 64px;
+    align-items: center;
+    flex-direction: row;
+    gap: 8px;
+    padding: 9px 12px;
   }
 
   .context-info {
-    width: 100%;
+    width: auto;
+    min-width: 0;
+    flex: 1;
   }
 
   .context-heading .eyebrow {
@@ -1409,28 +1457,60 @@ select {
   }
 
   .context-info h2 {
-    font-size: 1.28rem;
+    overflow: hidden;
+    font-size: 1.05rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .context-details {
+    margin-top: 2px;
+    font-size: 0.68rem;
   }
 
   .context-controls {
-    width: 100%;
-    justify-content: space-between;
+    width: auto;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    gap: 6px;
   }
 
   #context-profile-select {
-    max-width: none;
-    min-width: 0;
-    min-height: 37px;
-    flex: 1;
+    max-width: 132px;
+    min-width: 96px;
+    min-height: 36px;
+    padding-right: 20px;
+    font-size: 0.68rem;
   }
 
   .play-all-btn {
-    min-height: 38px;
-    padding: 0 12px;
+    min-height: 36px;
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 0.72rem;
+  }
+
+  .play-all-btn .icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  #main-view {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: none;
+  }
+
+  #main-view::-webkit-scrollbar {
+    display: none;
   }
 
   #list-container {
-    padding: 12px 12px 115px;
+    min-height: 0;
+    flex: 0 0 auto;
+    overflow: visible;
+    padding: 8px 12px max(120px, calc(104px + env(safe-area-inset-bottom)));
   }
 
   .song-item {
