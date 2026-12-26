@@ -84,6 +84,9 @@ public class MainActivity extends Activity {
                 if (intent.hasExtra(PlaybackService.EXTRA_PLAYING)) {
                     payload.put("playing", intent.getBooleanExtra(PlaybackService.EXTRA_PLAYING, false));
                 }
+                if (intent.hasExtra(PlaybackService.EXTRA_BUFFERING)) {
+                    payload.put("buffering", intent.getBooleanExtra(PlaybackService.EXTRA_BUFFERING, false));
+                }
                 if (intent.hasExtra(PlaybackService.EXTRA_RATE)) {
                     payload.put("rate", intent.getFloatExtra(PlaybackService.EXTRA_RATE, 1f));
                 }
@@ -301,6 +304,7 @@ public class MainActivity extends Activity {
             android.util.Log.w("SithWave", "The folder grant could not be persisted; this import will still be attempted.", error);
         }
 
+        webView.evaluateJavascript("window.onNativeFolderScanStarted&&window.onNativeFolderScanStarted()", null);
         folderScanner.execute(() -> scanMusicFolder(treeUri));
     }
 
@@ -310,29 +314,48 @@ public class MainActivity extends Activity {
             if (root == null || !root.isDirectory()) throw new IOException("Odabrana mapa nije dostupna.");
             JSONArray files = new JSONArray();
             audioUris.clear();
-            collectAudioFiles(root, root.getName() == null ? "" : root.getName(), files);
+            FolderScanProgress progress = new FolderScanProgress();
+            collectAudioFiles(root, root.getName() == null ? "" : root.getName(), files, progress);
+            notifyFolderScanProgress(progress.entriesVisited, files.length());
             String json = JSONObject.quote(files.toString());
-            runOnUiThread(() -> webView.evaluateJavascript(
-                "window.onNativeFolderSelected&&window.onNativeFolderSelected(JSON.parse(" + json + "))",
-                null
-            ));
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "window.onNativeFolderSelected&&window.onNativeFolderSelected(JSON.parse(" + json + "))",
+                        null
+                    );
+                }
+            });
         } catch (Exception error) {
             android.util.Log.e("SithWave", "Could not scan the selected music folder.", error);
             String message = JSONObject.quote(error.getMessage() == null ? "Mapa se ne može pročitati." : error.getMessage());
-            runOnUiThread(() -> webView.evaluateJavascript(
-                "window.onNativeFolderError&&window.onNativeFolderError(" + message + ")",
-                null
-            ));
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "window.onNativeFolderError&&window.onNativeFolderError(" + message + ")",
+                        null
+                    );
+                }
+            });
         }
     }
 
-    private void collectAudioFiles(DocumentFile directory, String relativePath, JSONArray results) throws JSONException {
+    private void collectAudioFiles(
+        DocumentFile directory,
+        String relativePath,
+        JSONArray results,
+        FolderScanProgress progress
+    ) throws JSONException {
         for (DocumentFile child : directory.listFiles()) {
+            progress.entriesVisited++;
+            if (progress.entriesVisited % 50 == 0) {
+                notifyFolderScanProgress(progress.entriesVisited, results.length());
+            }
             String name = child.getName();
             if (name == null || name.startsWith(".")) continue;
             String path = relativePath.isEmpty() ? name : relativePath + "/" + name;
             if (child.isDirectory()) {
-                collectAudioFiles(child, path, results);
+                collectAudioFiles(child, path, results, progress);
             } else if (child.isFile() && isAudioFile(name, child.getType())) {
                 String token = UUID.randomUUID().toString();
                 audioUris.put(token, child.getUri());
@@ -347,6 +370,22 @@ public class MainActivity extends Activity {
                 results.put(item);
             }
         }
+    }
+
+    private void notifyFolderScanProgress(int entriesVisited, int audioFilesFound) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "window.onNativeFolderScanProgress&&window.onNativeFolderScanProgress(" +
+                        entriesVisited + "," + audioFilesFound + ")",
+                    null
+                );
+            }
+        });
+    }
+
+    private static final class FolderScanProgress {
+        int entriesVisited;
     }
 
     private boolean isAudioFile(String name, @Nullable String mimeType) {

@@ -736,8 +736,24 @@ async function parseAudioMetadata(file) {
   return meta;
 }
 
+function setLibraryImportBusy(active, label = 'Uvoz u tijeku') {
+  const addButton = document.getElementById('btn-add-folder');
+  const progress = document.getElementById('library-progress');
+  const spinner = document.getElementById('library-spinner');
+  if (!addButton || !progress || !spinner) return;
+
+  addButton.disabled = active;
+  addButton.classList.toggle('is-loading', active);
+  addButton.querySelector('span').textContent = active ? label : 'Dodaj glazbu';
+  progress.hidden = !active;
+  spinner.hidden = !active;
+  progress.removeAttribute('value');
+  if (!active) progress.value = 0;
+}
+
 // ===== UČITAVANJE GLAZBE S MOBITELA =====
 async function handleFilesSelected(fileList) {
+  setLibraryImportBusy(true, 'Pripremam uvoz');
   await metadataRefreshPromise;
   const audioFiles = Array.from(fileList).map((item) => {
     if (item instanceof File) return { file: item, path: item.webkitRelativePath || item.name };
@@ -771,6 +787,7 @@ async function handleFilesSelected(fileList) {
     return type.startsWith('audio/') || /\.(mp3|flac|m4a|wav|ogg|aac)$/i.test(name);
   });
   if (!audioFiles.length) {
+    setLibraryImportBusy(false);
     renderAll();
     alert('Nisu pronađene podržane audio datoteke. Odaberite MP3, FLAC, M4A, WAV, OGG ili AAC pjesme.');
     return;
@@ -783,17 +800,13 @@ async function handleFilesSelected(fileList) {
   const batchSize = 20;
   const progress = document.getElementById('library-progress');
   const subtitle = document.getElementById('context-subtitle');
-  const addButton = document.getElementById('btn-add-folder');
-  const buttonLabel = addButton.querySelector('span');
   let addedCount = 0;
   let refreshedCount = 0;
   let processedCount = 0;
   let failedCount = 0;
   const failedExamples = [];
 
-  addButton.disabled = true;
-  addButton.classList.add('is-loading');
-  buttonLabel.textContent = 'Uvoz u tijeku';
+  setLibraryImportBusy(true);
   progress.max = audioFiles.length;
   progress.value = 0;
   progress.hidden = false;
@@ -803,7 +816,11 @@ async function handleFilesSelected(fileList) {
       const batch = [];
       const batchFiles = audioFiles.slice(start, start + batchSize);
 
-      for (const entry of batchFiles) {
+      for (let batchIndex = 0; batchIndex < batchFiles.length; batchIndex++) {
+        const entry = batchFiles[batchIndex];
+        const currentProgress = processedCount + batchIndex + 1;
+        progress.value = currentProgress;
+        subtitle.textContent = `Čitam pjesmu ${currentProgress} / ${audioFiles.length} · novih ${addedCount}`;
         let file;
         try {
           file = entry.file || await entry.loadFile();
@@ -882,10 +899,7 @@ async function handleFilesSelected(fileList) {
       alert('Sve pjesme iz odabrane mape već su u knjižnici.');
     }
   } finally {
-    progress.hidden = true;
-    addButton.disabled = false;
-    addButton.classList.remove('is-loading');
-    buttonLabel.textContent = 'Dodaj glazbu';
+    setLibraryImportBusy(false);
   }
 }
 
@@ -967,11 +981,16 @@ async function selectMusicFolder() {
   }
   try {
     const directoryHandle = await window.showDirectoryPicker({ mode: 'read' });
-    document.getElementById('context-subtitle').textContent = 'Pretražujem mapu...';
+    setLibraryImportBusy(true, 'Skeniram mapu');
+    document.getElementById('context-subtitle').textContent = 'Skeniram mapu za glazbom…';
     const files = await collectDirectoryAudioFiles(directoryHandle);
     await handleFilesSelected(files);
   } catch (error) {
-    if (error.name === 'AbortError') return;
+    if (error.name === 'AbortError') {
+      setLibraryImportBusy(false);
+      return;
+    }
+    setLibraryImportBusy(false);
     renderAll();
     console.error('Učitavanje glazbene mape nije uspjelo:', error);
     alert(`Učitavanje glazbe nije uspjelo: ${error.message || error}`);
@@ -980,14 +999,24 @@ async function selectMusicFolder() {
 
 window.onNativeFolderSelected = (items) => {
   handleFilesSelected(items).catch((error) => {
+    setLibraryImportBusy(false);
     renderAll();
     console.error('Učitavanje glazbene mape nije uspjelo:', error);
     alert(`Učitavanje glazbene mape nije uspjelo: ${error.message || error}`);
   });
 };
+window.onNativeFolderScanStarted = () => {
+  setLibraryImportBusy(true, 'Skeniram mapu');
+  document.getElementById('context-subtitle').textContent = 'Skeniram mapu za glazbom…';
+};
+window.onNativeFolderScanProgress = (entriesVisited, audioFilesFound) => {
+  const subtitle = document.getElementById('context-subtitle');
+  subtitle.textContent = `Pregledano ${entriesVisited} stavki · pronađeno ${audioFilesFound} pjesama`;
+};
 window.onNativeBackupExported = () => alert('Sigurnosna kopija je spremljena.');
 window.onNativeBackupExportError = (message) => alert(message || 'Sigurnosna kopija nije se mogla spremiti.');
 window.onNativeFolderError = (message) => {
+  setLibraryImportBusy(false);
   renderAll();
   alert(`Učitavanje glazbene mape nije uspjelo: ${message}`);
 };
@@ -1177,6 +1206,8 @@ async function playSongAt(index, pushHistory = true) {
       alert('Neke pjesme nemaju Androidovu dozvolu za pristup. Ponovno odaberi mapu glazbe u SithWave aplikaciji.');
       return;
     }
+    document.getElementById('playback-status-text').textContent = 'Pokrećem reprodukciju…';
+    document.getElementById('playback-status').hidden = false;
     if (pushHistory && state.currentIndex >= 0 && state.currentQueue[state.currentIndex]) {
       state.history.push(state.currentQueue[state.currentIndex].id);
     }
@@ -1944,6 +1975,14 @@ function updateSortControls() {
   const select = document.getElementById('sort-select');
   const direction = document.getElementById('sort-dir-btn');
   if (!label || !select || !direction) return;
+  const toolbar = document.querySelector('.toolbar');
+  const inlineActions = fields.length < 2;
+  toolbar.classList.toggle('toolbar-inline-actions', inlineActions);
+  toolbar.classList.toggle('toolbar-inline-no-direction', fields.length === 0);
+  if (inlineActions) {
+    toolbar.classList.remove('filters-open');
+    document.getElementById('mobile-options-toggle').setAttribute('aria-expanded', 'false');
+  }
 
   label.textContent = fields.length === 1
     ? SORT_FIELDS[fields[0]]
@@ -2092,6 +2131,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     try {
       await handleFilesSelected(e.target.files);
     } catch (error) {
+      setLibraryImportBusy(false);
       renderAll();
       console.error('Učitavanje odabranih pjesama nije uspjelo:', error);
       alert(`Učitavanje pjesama nije uspjelo: ${error.message || error}`);
@@ -2463,6 +2503,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     if (action === 'error') {
       state.nativePlaying = false;
+      document.getElementById('playback-status').hidden = true;
       document.getElementById('mini-play').innerHTML = playerIcon('play');
       document.getElementById('fp-play').innerHTML = playerIcon('play');
       alert(payload.message || 'Android player nije mogao reproducirati pjesmu.');
@@ -2512,6 +2553,11 @@ window.addEventListener('DOMContentLoaded', async () => {
       state.nativePlaying = action !== 'stop' && payload.playing === true;
       state.nativePosition = Number.isFinite(payload.position) ? payload.position : 0;
       state.nativeDuration = Number.isFinite(payload.duration) ? payload.duration : 0;
+      const playbackStatus = document.getElementById('playback-status');
+      playbackStatus.hidden = action === 'stop' || payload.buffering !== true;
+      if (!playbackStatus.hidden) {
+        document.getElementById('playback-status-text').textContent = 'Učitavam pjesmu…';
+      }
       if (!activeSeek) updateSeekAccessibility(state.nativePosition, state.nativeDuration);
       if (Number.isFinite(payload.rate)) {
         document.getElementById('speed-slider').value = payload.rate;

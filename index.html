@@ -131,7 +131,8 @@
                             <span class="eyebrow">TVOJA KOLEKCIJA</span>
                             <h2 id="context-title">Sve pjesme</h2>
                             <div class="context-details">
-                                <span id="context-subtitle">0 pjesama</span>
+                                <span id="context-subtitle" aria-live="polite">0 pjesama</span>
+                                <span id="library-spinner" class="loading-spinner" aria-hidden="true" hidden></span>
                                 <progress id="library-progress" class="library-progress" hidden max="100" value="0"></progress>
                             </div>
                         </div>
@@ -198,6 +199,10 @@
                     <small id="fp-extra"></small>
                 </div>
                 <button id="fp-fav" class="fav-big-btn" title="Dodaj u favorite" aria-label="Dodaj u favorite"></button>
+            </div>
+            <div id="playback-status" class="playback-status" role="status" aria-live="polite" hidden>
+                <span class="loading-spinner" aria-hidden="true"></span>
+                <span id="playback-status-text">Pokrećem reprodukciju…</span>
             </div>
 
             <!-- ZVUČNI VALOVI (WAVEFORM) + VRIJEME -->

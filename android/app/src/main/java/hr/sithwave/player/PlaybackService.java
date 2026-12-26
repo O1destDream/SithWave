@@ -72,6 +72,7 @@ public class PlaybackService extends Service {
     public static final String EXTRA_SHUFFLE_ORDER_JSON = "shuffleOrderJson";
     public static final String EXTRA_INDEX = "index";
     public static final String EXTRA_PLAYING = "playing";
+    public static final String EXTRA_BUFFERING = "buffering";
     public static final String EXTRA_POSITION = "position";
     public static final String EXTRA_DURATION = "duration";
     public static final String EXTRA_RATE = "rate";
@@ -144,6 +145,7 @@ public class PlaybackService extends Service {
 
         @Override
         public void onPlaybackStateChanged(int playbackState) {
+            if (playbackState == Player.STATE_READY) updateSessionMetadata();
             updatePlaybackState();
             updateNotification();
             sendPlayerState("state", null);
@@ -510,6 +512,7 @@ public class PlaybackService extends Service {
             .putExtra(EXTRA_POSITION, Math.max(0L, player.getCurrentPosition()))
             .putExtra(EXTRA_DURATION, Math.max(0L, player.getDuration() == C.TIME_UNSET ? 0L : player.getDuration()))
             .putExtra(EXTRA_PLAYING, player.isPlaying())
+            .putExtra(EXTRA_BUFFERING, player.getPlaybackState() == Player.STATE_BUFFERING)
             .putExtra(EXTRA_RATE, player.getPlaybackParameters().speed)
             .putExtra(EXTRA_PLAY_COUNT, getPlayCount(songId))
             .putExtra(EXTRA_FAVORITE, favorite)
