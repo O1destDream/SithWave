@@ -2857,29 +2857,34 @@ select {
 
 /* ===== ZAVRŠNI RASPORED: RAZMAK OD VRHA, SKRIVANJE TRAŽILICE I STICKY KARTICE ===== */
 #app {
-  padding-top: 18px !important;
+  padding-top: 10px !important;
 }
 
 .navigation-drawer {
-  padding-top: 32px !important;
+  padding-top: 26px !important;
 }
 
 .full-player {
-  padding-top: 30px !important;
+  padding-top: 26px !important;
 }
 
 .top-bar {
   overflow: hidden !important;
+  min-height: 0 !important;
   max-height: 76px !important;
   transition: max-height 0.22s ease, opacity 0.18s ease, padding 0.22s ease !important;
 }
 
 #app.hide-topbar .top-bar {
+  min-height: 0 !important;
   max-height: 0 !important;
   opacity: 0 !important;
+  pointer-events: none !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
-  border-bottom-width: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  border: 0 !important;
 }
 
 .filter-tabs {
