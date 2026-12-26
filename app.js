@@ -1,4 +1,39 @@
 const DEFAULT_ARTWORK = './default-artwork.png';
+// ===== SIGURNI KLIKOVI ZA MINI PLAYER (OTVARANJE, FAVORIT, PLAY/PAUZA) =====
+document.addEventListener('click', (e) => {
+  if (!(e.target instanceof Element)) return;
+
+  if (e.target.closest('#mini-fav')) {
+    e.stopImmediatePropagation();
+    const song = state.currentQueue[state.currentIndex];
+    if (!song) return;
+    if (state.favorites.has(song.id)) state.favorites.delete(song.id);
+    else state.favorites.add(song.id);
+    if (window.SithWaveNative) {
+      window.SithWaveNative.setFavoriteState(song.id, state.favorites.has(song.id));
+      updateMediaSession(song);
+    }
+    saveMeta();
+    updatePlayerUI(song);
+    renderList();
+    return;
+  }
+
+  if (e.target.closest('#mini-play')) {
+    e.stopImmediatePropagation();
+    if (window.SithWaveNative) window.SithWaveNative.togglePlayback();
+    else if (audio.paused) audio.play();
+    else audio.pause();
+    return;
+  }
+
+  if (e.target.closest('#open-full-player')) {
+    e.stopImmediatePropagation();
+    document.getElementById('full-player')?.classList.remove('hidden');
+  }
+}, true);
+
+
 const MAX_MEDIA_ARTWORK_BLOB_BYTES = 128 * 1024;
 const PLAYER_ICONS = {
   play: '<path fill="currentColor" stroke="none" d="m8 5 12 7-12 7z"/>',

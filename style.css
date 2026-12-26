@@ -2854,3 +2854,15 @@ select {
   pointer-events: auto !important;
   cursor: pointer !important;
 }
+
+#app {
+  padding-top: 32px !important;
+}
+
+.navigation-drawer {
+  padding-top: 44px !important;
+}
+
+.full-player {
+  padding-top: 42px !important;
+}
