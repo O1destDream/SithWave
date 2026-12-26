@@ -2477,10 +2477,21 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
   document.getElementById('collection-back').onclick = () => {
     if (state.tab === 'playlists' && state.selectedGroup) {
-      document.getElementById('back-group-btn').click();
+      state.selectedGroup = null;
+      clearSearch();
+      document.getElementById('main-view').scrollTop = 0;
+      renderAll();
       return;
     }
-    activateTab(document.querySelector('#category-tabs .tab[data-tab="all"]'), false);
+    state.tab = 'all';
+    state.selectedGroup = null;
+    applySortPreferenceForView();
+    clearSearch();
+    document.querySelectorAll('.tab').forEach((t) => {
+      t.classList.toggle('active', t.dataset.tab === 'all');
+    });
+    document.getElementById('main-view').scrollTop = 0;
+    renderAll();
   };
 
   document.getElementById('back-group-btn').onclick = () => {
@@ -2578,11 +2589,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     swipeStart = null;
     if (start.axis !== 'horizontal' || Math.abs(deltaX) < 80 || Math.abs(deltaY) > 60) return;
 
-    const tabsById = new Map();
-    document.querySelectorAll('#drawer-nav .tab, #category-tabs .tab').forEach((tab) => {
-      if (!tabsById.has(tab.dataset.tab)) tabsById.set(tab.dataset.tab, tab);
-    });
-    const tabs = [...tabsById.values()];
+    if (['favorites', 'playlists', 'recent'].includes(state.tab)) return;
+    const tabs = [...document.querySelectorAll('#category-tabs .tab')];
+
     const currentIndex = tabs.findIndex((tab) => tab.dataset.tab === state.tab);
     const nextIndex = deltaX < 0 ? currentIndex + 1 : currentIndex - 1;
     suppressClickUntil = Date.now() + 450;
