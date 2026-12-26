@@ -30,11 +30,34 @@ jobs:
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Prepare stable signing key
+        env:
+          SITHWAVE_KEYSTORE_BASE64: ${{ secrets.SITHWAVE_KEYSTORE_BASE64 }}
+          SITHWAVE_KEYSTORE_PASSWORD: ${{ secrets.SITHWAVE_KEYSTORE_PASSWORD }}
+          SITHWAVE_KEY_ALIAS: ${{ secrets.SITHWAVE_KEY_ALIAS }}
+          SITHWAVE_KEY_PASSWORD: ${{ secrets.SITHWAVE_KEY_PASSWORD }}
+        run: |
+          for name in SITHWAVE_KEYSTORE_BASE64 SITHWAVE_KEYSTORE_PASSWORD SITHWAVE_KEY_ALIAS SITHWAVE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Add the $name repository secret."
+              exit 1
+            fi
+          done
+          printf '%s' "$SITHWAVE_KEYSTORE_BASE64" | base64 --decode > android/app/sithwave-debug.keystore
+
       - name: Build debug APK
         working-directory: android
+        env:
+          SITHWAVE_KEYSTORE_PASSWORD: ${{ secrets.SITHWAVE_KEYSTORE_PASSWORD }}
+          SITHWAVE_KEY_ALIAS: ${{ secrets.SITHWAVE_KEY_ALIAS }}
+          SITHWAVE_KEY_PASSWORD: ${{ secrets.SITHWAVE_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon assembleDebug
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f android/app/sithwave-debug.keystore
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

@@ -2,21 +2,51 @@ plugins {
     id 'com.android.application'
 }
 
+def stableKeystoreFile = file('sithwave-debug.keystore')
+def stableStorePassword = System.getenv('SITHWAVE_KEYSTORE_PASSWORD')
+def stableKeyAlias = System.getenv('SITHWAVE_KEY_ALIAS')
+def stableKeyPassword = System.getenv('SITHWAVE_KEY_PASSWORD')
+def hasStableSigning = stableKeystoreFile.isFile() &&
+    [stableStorePassword, stableKeyAlias, stableKeyPassword].every { it != null && !it.isEmpty() }
+def actionRunNumber = System.getenv('GITHUB_RUN_NUMBER')
+def appVersionCode = actionRunNumber != null && actionRunNumber.isInteger() ? actionRunNumber.toInteger() : 1
+
 android {
     namespace 'hr.sithwave.player'
     compileSdk 35
+
+    signingConfigs {
+        stableDebug {
+            if (hasStableSigning) {
+                storeFile stableKeystoreFile
+                storePassword stableStorePassword
+                keyAlias stableKeyAlias
+                keyPassword stableKeyPassword
+            }
+        }
+    }
 
     defaultConfig {
         applicationId 'hr.sithwave.player'
         minSdk 26
         targetSdk 35
-        versionCode 1
+        versionCode appVersionCode
         versionName '1.0'
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        debug {
+            if (hasStableSigning) {
+                signingConfig signingConfigs.stableDebug
+            } else if (System.getenv('CI') == 'true') {
+                throw new GradleException('Configure the SithWave signing GitHub Secrets before building the CI APK.')
+            }
+        }
     }
 }
 
