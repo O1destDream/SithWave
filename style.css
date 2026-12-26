@@ -2855,19 +2855,33 @@ select {
   cursor: pointer !important;
 }
 
+/* ===== ZAVRŠNI RASPORED: RAZMAK OD VRHA, SKRIVANJE TRAŽILICE I STICKY KARTICE ===== */
 #app {
-  padding-top: 32px !important;
+  padding-top: 18px !important;
 }
 
 .navigation-drawer {
-  padding-top: 44px !important;
+  padding-top: 32px !important;
 }
 
 .full-player {
-  padding-top: 42px !important;
+  padding-top: 30px !important;
 }
 
-/* ===== RAVNOMJERAN RASPORED 4 KARTICE I ZALIJEPLJENI ZAGLAVLJE KOD SKROLANJA ===== */
+.top-bar {
+  overflow: hidden !important;
+  max-height: 76px !important;
+  transition: max-height 0.22s ease, opacity 0.18s ease, padding 0.22s ease !important;
+}
+
+#app.hide-topbar .top-bar {
+  max-height: 0 !important;
+  opacity: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-bottom-width: 0 !important;
+}
+
 .filter-tabs {
   display: grid !important;
   grid-template-columns: repeat(4, 1fr) !important;
@@ -2913,7 +2927,6 @@ select {
   border-bottom: 1px solid var(--line) !important;
 }
 
-/* Sakrivanje 3 šarene kartice kad se lista prema dolje */
 #main-view.is-scrolled .quick-actions {
   display: none !important;
 }

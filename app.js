@@ -1842,9 +1842,24 @@ function restoreAppHistoryState(entry) {
   activeAppHistoryState = entry;
   const view = entry.view;
   const mainView = document.getElementById('main-view');
+  let lastMainScrollTop = 0;
   mainView.addEventListener('scroll', () => {
-    if (['favorites', 'playlists', 'recent'].includes(state.tab)) return;
-    mainView.classList.toggle('is-scrolled', mainView.scrollTop > 24);
+    const currentTop = mainView.scrollTop;
+    const appRoot = document.getElementById('app');
+    if (['favorites', 'playlists', 'recent'].includes(state.tab)) {
+      appRoot?.classList.remove('hide-topbar');
+      lastMainScrollTop = currentTop;
+      return;
+    }
+    mainView.classList.toggle('is-scrolled', currentTop > 24);
+    if (currentTop <= 16) {
+      appRoot?.classList.remove('hide-topbar');
+    } else if (currentTop > lastMainScrollTop + 8) {
+      appRoot?.classList.add('hide-topbar');
+    } else if (currentTop < lastMainScrollTop - 8) {
+      appRoot?.classList.remove('hide-topbar');
+    }
+    lastMainScrollTop = currentTop;
   }, { passive: true });
 
   const needsViewRestore = !view ||
@@ -2993,7 +3008,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         else state.favorites.delete(song.id);
         saveMeta();
         updatePlayerUI(song);
-        renderList();
+        highlightActiveSongRow();
       }
     } else if (['state', 'track', 'stop'].includes(action)) {
       let stateChanged = false;
