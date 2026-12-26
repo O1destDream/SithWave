@@ -71,6 +71,7 @@ public class PlaybackService extends Service {
     public static final String EXTRA_TRACK_JSON = "trackJson";
     public static final String EXTRA_FAVORITES_JSON = "favoritesJson";
     public static final String EXTRA_QUEUE_REQUEST_ID = "queueRequestId";
+    public static final String EXTRA_SHUFFLE_ORDER_JSON = "shuffleOrderJson";
     public static final String EXTRA_PLAYING = "playing";
     public static final String EXTRA_BUFFERING = "buffering";
     public static final String EXTRA_POSITION = "position";
@@ -282,7 +283,8 @@ public class PlaybackService extends Service {
         } else if (ACTION_SET_OPTIONS.equals(action)) {
             setPlaybackOptions(
                 intent.getBooleanExtra(EXTRA_SHUFFLE, shuffle),
-                intent.getStringExtra(EXTRA_LOOP_MODE)
+                intent.getStringExtra(EXTRA_LOOP_MODE),
+                intent.getStringExtra(EXTRA_SHUFFLE_ORDER_JSON)
             );
         } else if (ACTION_REMOTE.equals(action)) {
             handleRemoteAction(intent.getStringExtra(EXTRA_ACTION));
@@ -545,7 +547,7 @@ public class PlaybackService extends Service {
         builder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
             "shuffle",
             shuffle ? "Isključi nasumičnu reprodukciju" : "Uključi nasumičnu reprodukciju",
-            R.drawable.ic_shuffle
+            shuffle ? R.drawable.ic_shuffle : R.drawable.ic_shuffle_off
         ).build());
         builder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
             "repeat",
@@ -608,7 +610,9 @@ public class PlaybackService extends Service {
             .addAction(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play, isPlaying ? "Pauziraj" : "Pusti", remoteAction(isPlaying ? "pause" : "play", 1))
             .addAction(R.drawable.ic_next, "Sljedeća pjesma", remoteAction("next", 2))
             .addAction(favorite ? R.drawable.ic_heart_filled : R.drawable.ic_heart, favorite ? "Ukloni iz favorita" : "Dodaj u favorite", remoteAction("favorite", 3))
-            .addAction(R.drawable.ic_shuffle, shuffle ? "Isključi nasumičnu reprodukciju" : "Uključi nasumičnu reprodukciju", remoteAction("shuffle", 4))
+            .addAction(shuffle ? R.drawable.ic_shuffle : R.drawable.ic_shuffle_off,
+                shuffle ? "Isključi nasumičnu reprodukciju" : "Uključi nasumičnu reprodukciju",
+                remoteAction("shuffle", 4))
             .addAction(loopMode.equals("one") ? R.drawable.ic_repeat_one : R.drawable.ic_repeat, loopLabel(), remoteAction("repeat", 5))
             .setStyle(new MediaStyle()
                 .setMediaSession(mediaSession.getSessionToken())
@@ -665,12 +669,12 @@ public class PlaybackService extends Service {
                 setFavoriteState(songId, !isFavorite(songId), true);
                 break;
             case "shuffle":
-                setPlaybackOptions(!shuffle, loopMode);
+                setPlaybackOptions(!shuffle, loopMode, null);
                 sendWebEvent("shuffle", shuffle);
                 break;
             case "repeat":
                 String nextLoop = loopMode.equals("all") ? "one" : loopMode.equals("one") ? "off" : "all";
-                setPlaybackOptions(shuffle, nextLoop);
+                setPlaybackOptions(shuffle, nextLoop, null);
                 sendWebEvent("loop", loopMode);
                 break;
             default:
@@ -771,7 +775,23 @@ public class PlaybackService extends Service {
         }
     }
 
-    private void setPlaybackOptions(boolean enabledShuffle, @Nullable String requestedLoopMode) {
+    private void setPlaybackOptions(boolean enabledShuffle, @Nullable String requestedLoopMode,
+                                    @Nullable String shuffleOrderJson) {
+        if (enabledShuffle && player.getMediaItemCount() > 0) {
+            int[] requestedOrder = null;
+            if (shuffleOrderJson != null && !shuffleOrderJson.isEmpty()) {
+                try {
+                    requestedOrder = parseShuffleOrder(shuffleOrderJson, player.getMediaItemCount());
+                } catch (JSONException error) {
+                    android.util.Log.w("SithWave", "Could not apply the requested shuffle order.", error);
+                }
+            }
+            if (requestedOrder != null) {
+                player.setShuffleOrder(new DefaultShuffleOrder(requestedOrder, System.nanoTime()));
+            } else if (!shuffle) {
+                player.setShuffleOrder(new DefaultShuffleOrder(player.getMediaItemCount(), System.nanoTime()));
+            }
+        }
         shuffle = enabledShuffle;
         if (isValidLoopMode(requestedLoopMode)) loopMode = requestedLoopMode;
         player.setShuffleModeEnabled(shuffle);

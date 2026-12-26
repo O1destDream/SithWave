@@ -242,6 +242,16 @@ select:focus-visible {
   color: var(--text);
 }
 
+.danger-btn {
+  border-color: rgba(255, 110, 110, 0.28);
+  color: #ff9a9a;
+}
+
+.danger-btn:hover {
+  background: rgba(255, 80, 80, 0.12);
+  color: #ffb5b5;
+}
+
 .app-shell {
   display: grid;
   min-height: 0;
@@ -1242,6 +1252,12 @@ select {
   color: var(--accent);
 }
 
+#fp-shuffle.active {
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
 .ctrl-btn .icon {
   width: 23px;
   height: 23px;
@@ -1705,6 +1721,18 @@ select {
 
   .toolbar-inline-no-direction #view-mode-btn {
     grid-column: 2;
+  }
+
+  .toolbar.toolbar-inline-no-view {
+    grid-template-columns: minmax(0, 1fr) 43px;
+  }
+
+  .toolbar-inline-no-view #sort-dir-btn {
+    grid-column: 2;
+  }
+
+  .toolbar-inline-no-view #view-mode-btn {
+    display: none;
   }
 
   .search-box {

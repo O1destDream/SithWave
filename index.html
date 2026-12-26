@@ -141,10 +141,14 @@
                         <select id="context-profile-select" title="Profil učestalosti za ovaj popis"></select>
                         <button id="btn-edit-playlist" class="secondary-btn playlist-edit-btn" hidden>Dodaj pjesme</button>
                         <button id="btn-new-playlist" class="secondary-btn" title="Stvori novu playlistu" hidden>+ Nova</button>
+                        <button id="btn-import-playlist" class="secondary-btn" hidden>Uvezi playlistu</button>
+                        <button id="btn-export-playlist" class="secondary-btn" hidden>Izvezi</button>
+                        <button id="btn-delete-playlist" class="secondary-btn danger-btn" hidden>Obriši</button>
                         <button id="btn-play-context" class="play-all-btn">
                             <svg class="icon" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z" /></svg>
                             <span>Pusti sve</span>
                         </button>
+                        <input type="file" id="playlist-import-input" accept=".m3u,.m3u8,.xspf,audio/x-mpegurl,application/vnd.apple.mpegurl,application/xspf+xml" hidden />
                     </div>
                 </section>
 
@@ -358,7 +362,7 @@
                     <button id="export-backup" class="secondary-btn">Izvezi podatke</button>
                     <button id="import-backup" class="primary-pill-btn">Uvezi kopiju</button>
                 </div>
-                <input type="file" id="backup-file-input" accept="application/json,.json" hidden />
+                <input type="file" id="backup-file-input" accept=".json,.xspf,application/json,application/xspf+xml" hidden />
                 <div class="modal-actions">
                     <button id="close-backup" class="secondary-btn">Zatvori</button>
                 </div>

@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 3102;
     private static final int REQUEST_BACKUP_FILE = 3103;
     private static final int REQUEST_SAVE_BACKUP = 3104;
+    private static final int REQUEST_SAVE_PLAYLIST = 3105;
     private static final int MAX_MEDIA_ARTWORK_INTENT_CHARS = 192 * 1024;
     private static final String APP_URL = "https://appassets.androidplatform.net/assets/public/index.html";
     private static final Pattern AUDIO_EXTENSION = Pattern.compile(".*\\.(mp3|flac|m4a|mp4|m4b|wav|ogg|opus|aac)$", Pattern.CASE_INSENSITIVE);
@@ -56,6 +57,7 @@ public class MainActivity extends Activity {
     private WebViewAssetLoader assetLoader;
     private ValueCallback<Uri[]> backupFileCallback;
     private String pendingBackupJson;
+    private String pendingPlaylistContent;
 
     private final BroadcastReceiver mediaEventReceiver = new BroadcastReceiver() {
         @Override
@@ -149,9 +151,20 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
                 if (backupFileCallback != null) backupFileCallback.onReceiveValue(null);
                 backupFileCallback = filePathCallback;
+                boolean acceptsJson = false;
+                boolean acceptsXspf = false;
+                String[] acceptTypes = fileChooserParams.getAcceptTypes();
+                if (acceptTypes != null) {
+                    for (String type : acceptTypes) {
+                        if ("application/json".equalsIgnoreCase(type)) acceptsJson = true;
+                        if ("application/xspf+xml".equalsIgnoreCase(type) || ".xspf".equalsIgnoreCase(type)) {
+                            acceptsXspf = true;
+                        }
+                    }
+                }
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/json")
+                    .setType(acceptsJson && !acceptsXspf ? "application/json" : "*/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 try {
                     startActivityForResult(intent, REQUEST_BACKUP_FILE);
@@ -242,6 +255,36 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openPlaylistSavePicker(String playlistContent, String fileName) {
+        pendingPlaylistContent = playlistContent;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".xspf")
+                ? "application/xspf+xml" : "application/vnd.apple.mpegurl")
+            .putExtra(Intent.EXTRA_TITLE, fileName)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_PLAYLIST);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            pendingPlaylistContent = null;
+            android.util.Log.e("SithWave", "Could not open the playlist save picker.", error);
+            notifyPlaylistExportError("Android ne može otvoriti odabir lokacije za spremanje playliste.");
+        }
+    }
+
+    private void notifyPlaylistExportError(String message) {
+        if (webView == null) return;
+        String quotedMessage = JSONObject.quote(message);
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "window.onNativePlaylistExportError&&window.onNativePlaylistExportError(" + quotedMessage + ")",
+                    null
+                );
+            }
+        });
+    }
+
     private void notifyBackupExportError(String message) {
         if (webView == null) return;
         String quotedMessage = JSONObject.quote(message);
@@ -290,6 +333,33 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (webView != null) {
                         webView.evaluateJavascript("window.onNativeBackupExported&&window.onNativeBackupExported()", null);
+                    }
+                });
+            });
+            return;
+        }
+        if (requestCode == REQUEST_SAVE_PLAYLIST) {
+            String playlistContent = pendingPlaylistContent;
+            pendingPlaylistContent = null;
+            if (resultCode != RESULT_OK) return;
+            Uri destination = data == null ? null : data.getData();
+            if (destination == null || playlistContent == null) {
+                notifyPlaylistExportError("Nije odabrana lokacija za spremanje playliste.");
+                return;
+            }
+            backupWriter.execute(() -> {
+                try (OutputStream stream = getContentResolver().openOutputStream(destination, "w")) {
+                    if (stream == null) throw new IOException("Odabranu datoteku nije moguće otvoriti za pisanje.");
+                    stream.write(playlistContent.getBytes(StandardCharsets.UTF_8));
+                } catch (IOException | SecurityException error) {
+                    android.util.Log.e("SithWave", "Could not save the playlist.", error);
+                    notifyPlaylistExportError("Playlista nije se mogla spremiti: " +
+                        (error.getMessage() == null ? "pogreška pri pisanju datoteke." : error.getMessage()));
+                    return;
+                }
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("window.onNativePlaylistExported&&window.onNativePlaylistExported()", null);
                     }
                 });
             });
@@ -461,6 +531,15 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void exportPlaylist(String playlistContent, String fileName) {
+            if (playlistContent == null || fileName == null) {
+                notifyPlaylistExportError("Podaci playliste nisu valjani.");
+                return;
+            }
+            runOnUiThread(() -> openPlaylistSavePicker(playlistContent, fileName));
+        }
+
+        @JavascriptInterface
         public void playQueue(String queueJson, int startIndex, boolean shuffle, String loopMode,
                               String shuffleOrderJson, String currentTrackJson) {
             long requestId = PlaybackService.stageQueueRequest(
@@ -536,11 +615,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void setPlaybackOptions(boolean shuffle, String loopMode) {
+        public void setPlaybackOptions(boolean shuffle, String loopMode, String shuffleOrderJson) {
             Intent intent = new Intent(MainActivity.this, PlaybackService.class)
                 .setAction(PlaybackService.ACTION_SET_OPTIONS)
                 .putExtra(PlaybackService.EXTRA_SHUFFLE, shuffle)
-                .putExtra(PlaybackService.EXTRA_LOOP_MODE, loopMode);
+                .putExtra(PlaybackService.EXTRA_LOOP_MODE, loopMode)
+                .putExtra(PlaybackService.EXTRA_SHUFFLE_ORDER_JSON, shuffleOrderJson);
             startService(intent);
         }
 

@@ -97,10 +97,35 @@ function playerIcon(name) {
   return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${PLAYER_ICONS[name]}</svg>`;
 }
 
-function syncNativePlaybackOptions() {
+function getNativePlaybackQueue(queue = state.currentQueue) {
+  return queue.filter((item) =>
+    typeof item.nativeUri === 'string' && /^(content|file):/i.test(item.nativeUri)
+  );
+}
+
+function syncNativePlaybackOptions(refreshShuffleOrder = false) {
   if (window.SithWaveNative) {
-    window.SithWaveNative.setPlaybackOptions(state.shuffle, state.loopMode);
+    let shuffleOrder = '';
+    if (refreshShuffleOrder && state.shuffle) {
+      const queue = getNativePlaybackQueue();
+      const currentId = state.currentQueue[state.currentIndex]?.id;
+      const startIndex = queue.findIndex((song) => song.id === currentId);
+      if (startIndex >= 0) {
+        shuffleOrder = JSON.stringify(createWeightedShuffleOrder(queue, startIndex));
+      }
+    }
+    window.SithWaveNative.setPlaybackOptions(state.shuffle, state.loopMode, shuffleOrder);
   }
+}
+
+function updateShuffleControl() {
+  const button = document.getElementById('fp-shuffle');
+  if (!button) return;
+  button.classList.toggle('active', state.shuffle);
+  const label = state.shuffle ? 'Isključi nasumičnu reprodukciju' : 'Uključi nasumičnu reprodukciju';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-pressed', String(state.shuffle));
 }
 
 let activeAppHistoryState = null;
@@ -304,6 +329,128 @@ function validateBackupText(text) {
   }
   if (backup.songs.length > 20000) throw new Error('Sigurnosna kopija sadrži previše zapisa.');
   return backup;
+}
+
+function normalizePlaylistPath(value) {
+  let path = String(value || '').trim();
+  try {
+    path = decodeURIComponent(path);
+  } catch (error) {
+    console.warn('Putanja playliste sadrži neispravne escape znakove.', error);
+  }
+  return path.replace(/^file:\/\//i, '').replace(/\\/g, '/').replace(/^\/+/, '').toLocaleLowerCase('hr');
+}
+
+function parseM3uPlaylist(text, fileName) {
+  if (typeof text !== 'string' || text.length > 5 * 1024 * 1024) {
+    throw new Error('Playlistu nije moguće učitati ili je veća od 5 MB.');
+  }
+  const byPath = new Map();
+  const byName = new Map();
+  const byMetadata = new Map();
+  const addToIndex = (index, key, song) => {
+    if (!key) return;
+    const matches = index.get(key) || [];
+    matches.push(song);
+    index.set(key, matches);
+  };
+  for (const song of state.songs) {
+    const path = normalizePlaylistPath(song.path || song.file.webkitRelativePath);
+    addToIndex(byPath, path, song);
+    addToIndex(byName, normalizePlaylistPath(song.file.name), song);
+    addToIndex(byMetadata, `${song.artist} - ${song.title}`.toLocaleLowerCase('hr'), song);
+    addToIndex(byMetadata, song.title.toLocaleLowerCase('hr'), song);
+  }
+
+  const songIds = [];
+  let unmatchedCount = 0;
+  let pendingTitle = '';
+  for (const rawLine of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF:')) {
+      const comma = line.indexOf(',');
+      pendingTitle = comma >= 0 ? line.slice(comma + 1).trim().toLocaleLowerCase('hr') : '';
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+
+    const normalizedPath = normalizePlaylistPath(line);
+    const fileNameOnly = normalizedPath.slice(normalizedPath.lastIndexOf('/') + 1);
+    const pathMatches = byPath.get(normalizedPath) || [];
+    const nameMatches = byName.get(fileNameOnly) || [];
+    let candidates = pathMatches.length === 1 ? pathMatches : nameMatches;
+    if (candidates.length !== 1 && pendingTitle) candidates = byMetadata.get(pendingTitle) || [];
+    if (candidates.length === 1) songIds.push(candidates[0].id);
+    else unmatchedCount++;
+    pendingTitle = '';
+  }
+
+  const name = String(fileName || 'Uvezena playlista').replace(/\.m3u8?$/i, '').trim() || 'Uvezena playlista';
+  return { name: name.slice(0, 80), songIds, unmatchedCount };
+}
+
+function parseXspfPlaylist(text, fileName) {
+  if (typeof text !== 'string' || text.length > 5 * 1024 * 1024) {
+    throw new Error('XSPF playlista nije moguće učitati ili je veća od 5 MB.');
+  }
+  const document = new DOMParser().parseFromString(text, 'application/xml');
+  const playlist = document.documentElement;
+  if (playlist.localName !== 'playlist' || document.getElementsByTagName('parsererror').length) {
+    throw new Error('Datoteka nije valjana XSPF playlista.');
+  }
+  const childByName = (element, name) => Array.from(element.children).find((child) => child.localName === name);
+  const title = childByName(playlist, 'title')?.textContent.trim();
+  const trackList = childByName(playlist, 'trackList');
+  const songsByFileName = new Map();
+  for (const song of state.songs) {
+    const key = normalizePlaylistPath(song.file.name);
+    const matches = songsByFileName.get(key) || [];
+    matches.push(song);
+    songsByFileName.set(key, matches);
+  }
+
+  const songIds = [];
+  let unmatchedCount = 0;
+  const tracks = trackList ? Array.from(trackList.children).filter((child) => child.localName === 'track') : [];
+  for (const track of tracks) {
+    const location = childByName(track, 'location')?.textContent.trim();
+    const path = String(location || '').split(/[?#]/, 1)[0].replace(/\\/g, '/');
+    const fileNameOnly = path.slice(path.lastIndexOf('/') + 1);
+    const matches = songsByFileName.get(normalizePlaylistPath(fileNameOnly)) || [];
+    if (matches.length === 1) songIds.push(matches[0].id);
+    else unmatchedCount++;
+  }
+
+  const fallbackName = String(fileName || 'Uvezena playlista').replace(/\.xspf$/i, '').trim();
+  return {
+    name: (title || fallbackName || 'Uvezena playlista').slice(0, 80),
+    songIds,
+    unmatchedCount
+  };
+}
+
+function parsePlaylistContent(text, fileName) {
+  return /\.xspf$/i.test(fileName)
+    ? parseXspfPlaylist(text, fileName)
+    : parseM3uPlaylist(text, fileName);
+}
+
+function createXspfPlaylist(playlist) {
+  const songsById = new Map(state.songs.map((song) => [song.id, song]));
+  const tracks = playlist.songIds.map((songId) => songsById.get(songId)).filter(Boolean).map((song) =>
+    `    <track><location>${escapeXml(song.file.name)}</location></track>`
+  );
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<playlist version="1" xmlns="http://xspf.org/ns/0/">',
+    `  <title>${escapeXml(playlist.name)}</title>`,
+    '  <trackList>',
+    ...tracks,
+    '  </trackList>',
+    '</playlist>',
+    ''
+  ].join('\n');
 }
 
 function backupSongMatches(song, savedSong) {
@@ -1017,6 +1164,8 @@ window.onNativeFolderScanProgress = (entriesVisited, audioFilesFound) => {
 };
 window.onNativeBackupExported = () => alert('Sigurnosna kopija je spremljena.');
 window.onNativeBackupExportError = (message) => alert(message || 'Sigurnosna kopija nije se mogla spremiti.');
+window.onNativePlaylistExported = () => alert('Playlista je spremljena.');
+window.onNativePlaylistExportError = (message) => alert(message || 'Playlista nije se mogla spremiti.');
 window.onNativeFolderError = (message) => {
   setLibraryImportBusy(false);
   renderAll();
@@ -1203,9 +1352,7 @@ async function playSongAt(index, pushHistory = true) {
   if (index < 0 || index >= state.currentQueue.length) return;
   const song = state.currentQueue[index];
   if (window.SithWaveNative) {
-    const playableQueue = state.currentQueue.filter((item) =>
-      typeof item.nativeUri === 'string' && /^(content|file):/i.test(item.nativeUri)
-    );
+    const playableQueue = getNativePlaybackQueue();
     const playableIndex = playableQueue.findIndex((item) => item.id === song.id);
     if (playableIndex < 0) {
       alert('Ova pjesma nema Androidovu dozvolu za pristup. Ponovno odaberi mapu glazbe u SithWave aplikaciji.');
@@ -1801,7 +1948,11 @@ function renderList() {
   const alphabetIndex = document.getElementById('alphabet-index');
   const backBtn = document.getElementById('back-group-btn');
   const newPlBtn = document.getElementById('btn-new-playlist');
+  const importPlBtn = document.getElementById('btn-import-playlist');
+  const exportPlBtn = document.getElementById('btn-export-playlist');
+  const deletePlBtn = document.getElementById('btn-delete-playlist');
   const editPlBtn = document.getElementById('btn-edit-playlist');
+  const playContextBtn = document.getElementById('btn-play-context');
   const titleEl = document.getElementById('context-title');
   const subEl = document.getElementById('context-subtitle');
   const contextProfileSelect = document.getElementById('context-profile-select');
@@ -1811,9 +1962,15 @@ function renderList() {
   container.classList.remove('has-alphabet-index');
   const isGroupRoot = ['playlists', 'artists', 'albums', 'genres'].includes(state.tab) && !state.selectedGroup;
   contextProfileSelect.hidden = state.tab === 'playlists' && !state.selectedGroup;
-  backBtn.classList.toggle('hidden', !state.selectedGroup);
+  backBtn.hidden = !state.selectedGroup;
   newPlBtn.hidden = state.tab !== 'playlists' || !!state.selectedGroup;
+  importPlBtn.hidden = state.tab !== 'playlists' || !!state.selectedGroup;
+  exportPlBtn.hidden = state.tab !== 'playlists' || !state.selectedGroup;
+  deletePlBtn.hidden = state.tab !== 'playlists' || !state.selectedGroup || !state.playlists[state.selectedGroup];
   editPlBtn.hidden = state.tab !== 'playlists' || !state.selectedGroup || !state.playlists[state.selectedGroup];
+  playContextBtn.hidden = state.tab === 'playlists' && !state.selectedGroup;
+  playContextBtn.querySelector('span').textContent =
+    state.tab === 'playlists' && state.selectedGroup ? 'Pusti nasumično' : 'Pusti sve';
 
   if (isGroupRoot) {
     container.className = 'list-view-cards grouped-directory';
@@ -1973,6 +2130,9 @@ function renderList() {
   });
 }
 function renderAll() {
+  if (state.tab === 'playlists' && state.selectedGroup && !state.playlists[state.selectedGroup]) {
+    state.selectedGroup = null;
+  }
   updateSortControls();
   populateProfileSelectors();
   renderList();
@@ -1984,11 +2144,15 @@ function updateSortControls() {
   const label = document.getElementById('sort-label');
   const select = document.getElementById('sort-select');
   const direction = document.getElementById('sort-dir-btn');
-  if (!label || !select || !direction) return;
+  const viewMode = document.getElementById('view-mode-btn');
+  if (!label || !select || !direction || !viewMode) return;
   const toolbar = document.querySelector('.toolbar');
   const inlineActions = fields.length < 2;
+  const hideViewMode = ['playlists', 'artists', 'albums', 'genres'].includes(state.tab) && !state.selectedGroup;
   toolbar.classList.toggle('toolbar-inline-actions', inlineActions);
   toolbar.classList.toggle('toolbar-inline-no-direction', fields.length === 0);
+  toolbar.classList.toggle('toolbar-inline-no-view', inlineActions && hideViewMode);
+  viewMode.hidden = hideViewMode;
   if (inlineActions) {
     toolbar.classList.remove('filters-open');
     document.getElementById('mobile-options-toggle').setAttribute('aria-expanded', 'false');
@@ -2033,6 +2197,16 @@ function escapeHtml(value) {
     '>': '&gt;',
     '"': '&quot;',
     "'": '&#39;'
+  })[char]);
+}
+
+function escapeXml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&apos;'
   })[char]);
 }
 
@@ -2086,7 +2260,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   }
   document.getElementById('sort-select').value = state.sortBy;
   document.getElementById('sort-dir-btn').textContent = state.sortAsc ? '↑' : '↓';
-  document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
+  updateShuffleControl();
   const loopBtn = document.getElementById('fp-loop');
   document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
   loopBtn.classList.toggle('active', state.loopMode !== 'off');
@@ -2120,6 +2294,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     try {
       const file = input.files[0];
       if (!file) return;
+      if (/\.xspf$/i.test(file.name)) {
+        if (file.size > 5 * 1024 * 1024) throw new Error('XSPF playlista je veća od dopuštenih 5 MB.');
+        const imported = parseXspfPlaylist(await file.text(), file.name);
+        openImportedPlaylist(imported, 'modal-backup');
+        return;
+      }
       if (file.size > 10 * 1024 * 1024) throw new Error('Sigurnosna kopija je veća od dopuštenih 10 MB.');
       const backup = validateBackupText(await file.text());
       const result = await restoreLibraryBackup(backup);
@@ -2293,8 +2473,15 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
 
   document.getElementById('btn-play-context').onclick = () => {
-    const songs = getFilteredSongs();
+    let songs = getFilteredSongs();
     if (!songs.length) return;
+    if (state.tab === 'playlists' && state.selectedGroup) {
+      songs = [...songs];
+      for (let index = songs.length - 1; index > 0; index--) {
+        const swapIndex = Math.floor(Math.random() * (index + 1));
+        [songs[index], songs[swapIndex]] = [songs[swapIndex], songs[index]];
+      }
+    }
     state.currentQueue = songs;
     state.history = [];
     const startIdx = state.shuffle ? pickNextWeightedIndex() : 0;
@@ -2592,7 +2779,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       let optionMessage = '';
       if (typeof payload.shuffle === 'boolean' && state.shuffle !== payload.shuffle) {
         state.shuffle = payload.shuffle;
-        document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
+        updateShuffleControl();
         optionMessage = `Nasumično ${state.shuffle ? 'uključeno' : 'isključeno'}`;
         optionsChanged = true;
       }
@@ -2612,7 +2799,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     } else if (action === 'shuffle' && typeof payload.shuffle === 'boolean') {
       const changed = state.shuffle !== payload.shuffle;
       state.shuffle = payload.shuffle;
-      document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
+      updateShuffleControl();
+      if (changed && state.shuffle) syncNativePlaybackOptions(true);
       if (changed) showPlaybackToast(`Nasumično ${state.shuffle ? 'uključeno' : 'isključeno'}`);
       saveMeta();
     } else if (action === 'loop' && ['all', 'one', 'off'].includes(payload.loopMode)) {
@@ -2633,9 +2821,9 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('fp-shuffle').onclick = (e) => {
     state.shuffle = !state.shuffle;
-    e.currentTarget.classList.toggle('active', state.shuffle);
+    updateShuffleControl();
     showPlaybackToast(`Nasumično ${state.shuffle ? 'uključeno' : 'isključeno'}`);
-    syncNativePlaybackOptions();
+    syncNativePlaybackOptions(state.shuffle);
     const song = state.currentQueue[state.currentIndex];
     if (song) updateMediaSession(song);
     saveMeta();
@@ -2697,7 +2885,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       };
     });
   };
-  const openPlaylistEditor = (playlistId = null, initialSongIds = []) => {
+  const openPlaylistEditor = (playlistId = null, initialSongIds = [], initialName = '', replaceModalId = null) => {
     const playlist = playlistId ? state.playlists[playlistId] : null;
     if (playlistId && !playlist) return;
     playlistEditorId = playlistId;
@@ -2705,11 +2893,22 @@ window.addEventListener('DOMContentLoaded', async () => {
     playlistSongSelection = new Set(Array.isArray(playlist?.songIds) ? playlist.songIds : initialSongIds);
     document.getElementById('playlist-editor-title').textContent = playlist ? 'Uredi playlistu' : 'Nova playlista';
     playlistNameInput.setCustomValidity('');
-    playlistNameInput.value = playlist?.name || '';
+    playlistNameInput.value = playlist?.name || initialName;
     playlistSongSearch.value = '';
     updatePlaylistCoverPreview();
     renderPlaylistSongOptions();
-    showModal('modal-playlist-editor');
+    if (replaceModalId) replaceTopModal(replaceModalId, 'modal-playlist-editor');
+    else showModal('modal-playlist-editor');
+  };
+  const openImportedPlaylist = (imported, replaceModalId = null) => {
+    if (!imported.songIds.length) {
+      alert(`Nijedna pjesma nije pronađena u knjižnici. Nepovezane stavke: ${imported.unmatchedCount}.`);
+      return;
+    }
+    if (imported.unmatchedCount) {
+      alert(`Povezano pjesama: ${imported.songIds.length}. Nije pronađeno: ${imported.unmatchedCount}.`);
+    }
+    openPlaylistEditor(null, imported.songIds, imported.name, replaceModalId);
   };
   const compressPlaylistCover = (file) => new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/') && !/\.(avif|bmp|gif|heic|jpe?g|png|webp)$/i.test(file.name)) {
@@ -2815,12 +3014,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     const id = playlistEditorId || `pl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const existing = state.playlists[id];
+    const availableSongIds = new Set(state.songs.map((song) => song.id));
     state.playlists[id] = {
       ...(existing || {}),
       id,
       name: name.slice(0, 80),
       cover: playlistCoverData,
-      songIds: state.songs.filter((song) => playlistSongSelection.has(song.id)).map((song) => song.id),
+      songIds: [...playlistSongSelection].filter((songId) => availableSongIds.has(songId)),
       profileId: existing?.profileId || 'default',
       createdAt: existing ? getPlaylistCreatedAt(existing) : Date.now()
     };
@@ -2841,6 +3041,54 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
   document.getElementById('btn-new-playlist').onclick = () => openPlaylistEditor();
   document.getElementById('btn-edit-playlist').onclick = () => openPlaylistEditor(state.selectedGroup);
+  document.getElementById('btn-import-playlist').onclick = () => document.getElementById('playlist-import-input').click();
+  document.getElementById('btn-delete-playlist').onclick = () => {
+    const playlist = state.playlists[state.selectedGroup];
+    if (!playlist || !window.confirm(`Obrisati playlistu "${playlist.name}"? Pjesme u knjižnici neće biti obrisane.`)) return;
+    delete state.playlists[state.selectedGroup];
+    saveMeta();
+    if (history.state?.navDepth > 0) history.back();
+    else {
+      state.selectedGroup = null;
+      clearSearch();
+      renderAll();
+      replaceCurrentHistoryView();
+    }
+  };
+  document.getElementById('playlist-import-input').onchange = async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    try {
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) throw new Error('Playlista je veća od dopuštenih 5 MB.');
+      const imported = parsePlaylistContent(await file.text(), file.name);
+      openImportedPlaylist(imported);
+    } catch (error) {
+      console.error('Uvoz playliste nije uspio.', error);
+      alert(`Uvoz playliste nije uspio: ${error.message || error}`);
+    } finally {
+      input.value = '';
+    }
+  };
+  document.getElementById('btn-export-playlist').onclick = () => {
+    const playlist = state.playlists[state.selectedGroup];
+    if (!playlist) return;
+    const content = createXspfPlaylist(playlist);
+    const safeName = playlist.name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').slice(0, 80) || 'playlist';
+    const fileName = `${safeName}.xspf`;
+    if (window.SithWaveNative) {
+      window.SithWaveNative.exportPlaylist(content, fileName);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/xspf+xml;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   document.getElementById('btn-eq').onclick = () => showModal('modal-eq');
   document.getElementById('close-eq').onclick = () => hideModal('modal-eq');

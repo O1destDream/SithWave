@@ -37,6 +37,7 @@ git push
 
 ## 4. Podsjetnik za sigurnost i postavke (ako ikad mijenjaš mobitel)
 
+* **Playliste:** U kartici **Playliste** možeš uvesti `.m3u`, `.m3u8` ili `.xspf` datoteku, izvesti playlistu kao `.xspf` i obrisati otvorenu playlistu. Uvoz povezuje stavke s pjesmama koje su već dodane u knjižnicu po nazivu datoteke.
 * **Sigurnosna kopija (Backup):** U gornjoj traci aplikacije SithWave nalazi se gumb sa strelicom (`↓`) kojim u bilo kojem trenutku možeš spremiti JSON datoteku sa svim svojim ocjenama, favoritima i playlistama.
 * **Xiaomi postavka baterije (samo kod prve instalacije):** Dugi pritisak na ikonu **SithWave** → **Podaci o aplikaciji** → **Ušteda baterije** → **Bez ograničenja** (da sustav ne gasi glazbu kad je ekran zaključan).
 * **Keystore ključ:** Datoteka `sithwave-debug.keystore` nalazi se na računalu u `C:\Users\TvojeIme\sithwave-debug.keystore` (nikad je ne brisati ni ne stavljati javno na GitHub).
