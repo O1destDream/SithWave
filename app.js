@@ -747,7 +747,14 @@ async function handleFilesSelected(fileList) {
         ...item,
         loadFile: async () => {
           const response = await fetch(item.url);
-          if (!response.ok) throw new Error(`Pjesma "${item.name}" nije dostupna za čitanje.`);
+          if (!response.ok) {
+            const reasons = {
+              403: 'Android je odbio dozvolu za čitanje.',
+              404: 'Android više ne može pronaći odabranu datoteku.',
+              500: 'Android nije uspio otvoriti datoteku.'
+            };
+            throw new Error(`HTTP ${response.status}: ${reasons[response.status] || response.statusText || 'Čitanje nije uspjelo.'}`);
+          }
           const blob = await response.blob();
           return new File([blob], item.name, {
             type: item.type || blob.type || 'application/octet-stream',
@@ -781,6 +788,8 @@ async function handleFilesSelected(fileList) {
   let addedCount = 0;
   let refreshedCount = 0;
   let processedCount = 0;
+  let failedCount = 0;
+  const failedExamples = [];
 
   addButton.disabled = true;
   addButton.classList.add('is-loading');
@@ -795,7 +804,18 @@ async function handleFilesSelected(fileList) {
       const batchFiles = audioFiles.slice(start, start + batchSize);
 
       for (const entry of batchFiles) {
-        const file = entry.file || await entry.loadFile();
+        let file;
+        try {
+          file = entry.file || await entry.loadFile();
+        } catch (error) {
+          failedCount++;
+          if (failedExamples.length < 3) {
+            const name = entry.name || entry.file?.name || 'Nepoznata datoteka';
+            failedExamples.push(`${name}: ${error.message || error}`);
+          }
+          console.warn(`Datoteka ${entry.name || 'nepoznatog naziva'} preskočena je jer se ne može pročitati.`, error);
+          continue;
+        }
         const path = entry.path || file.webkitRelativePath || file.name;
         const { nativeUri } = entry;
         const legacyId = `${file.name}_${file.size}`;
@@ -847,7 +867,20 @@ async function handleFilesSelected(fileList) {
     if (addedCount) saveMeta();
     renderAll();
     if (refreshedCount) subtitle.textContent = `${state.songs.length} pjesama · ažurirano ${refreshedCount} omota i metapodataka`;
-    if (!addedCount && !refreshedCount) alert('Sve pjesme iz odabrane mape već su u knjižnici.');
+    if (failedCount) {
+      const examples = failedExamples.join('\n');
+      const remaining = failedCount > failedExamples.length ? `\n...i još ${failedCount - failedExamples.length} datoteka.` : '';
+      const importStatus = failedCount === audioFiles.length
+        ? 'Nijedna odabrana datoteka nije se mogla učitati.'
+        : 'Datoteke koje se mogu pročitati obrađene su.';
+      alert(
+        `Nije moguće pročitati ${failedCount} od ${audioFiles.length} odabranih datoteka. ${importStatus}\n\n` +
+        `${examples}${remaining}\n\n` +
+        `Učitano novih: ${addedCount}; osvježeno: ${refreshedCount}.`
+      );
+    } else if (!addedCount && !refreshedCount) {
+      alert('Sve pjesme iz odabrane mape već su u knjižnici.');
+    }
   } finally {
     progress.hidden = true;
     addButton.disabled = false;
@@ -952,6 +985,8 @@ window.onNativeFolderSelected = (items) => {
     alert(`Učitavanje glazbene mape nije uspjelo: ${error.message || error}`);
   });
 };
+window.onNativeBackupExported = () => alert('Sigurnosna kopija je spremljena.');
+window.onNativeBackupExportError = (message) => alert(message || 'Sigurnosna kopija nije se mogla spremiti.');
 window.onNativeFolderError = (message) => {
   renderAll();
   alert(`Učitavanje glazbene mape nije uspjelo: ${message}`);
@@ -2015,10 +2050,16 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('close-backup').onclick = () => hideModal('modal-backup');
   document.getElementById('export-backup').onclick = () => {
     const backup = createLibraryBackup();
-    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+    const json = JSON.stringify(backup, null, 2);
+    const fileName = `sithwave-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    if (window.SithWaveNative) {
+      window.SithWaveNative.exportBackup(json, fileName);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `sithwave-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     link.remove();

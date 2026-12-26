@@ -31,6 +31,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,14 +44,17 @@ public class MainActivity extends Activity {
     private static final int REQUEST_MUSIC_FOLDER = 3101;
     private static final int REQUEST_NOTIFICATIONS = 3102;
     private static final int REQUEST_BACKUP_FILE = 3103;
+    private static final int REQUEST_SAVE_BACKUP = 3104;
     private static final String APP_URL = "https://appassets.androidplatform.net/assets/public/index.html";
     private static final Pattern AUDIO_EXTENSION = Pattern.compile(".*\\.(mp3|flac|m4a|mp4|m4b|wav|ogg|opus|aac)$", Pattern.CASE_INSENSITIVE);
 
     private final ConcurrentHashMap<String, Uri> audioUris = new ConcurrentHashMap<>();
     private final ExecutorService folderScanner = Executors.newSingleThreadExecutor();
+    private final ExecutorService backupWriter = Executors.newSingleThreadExecutor();
     private WebView webView;
     private WebViewAssetLoader assetLoader;
     private ValueCallback<Uri[]> backupFileCallback;
+    private String pendingBackupJson;
 
     private final BroadcastReceiver mediaEventReceiver = new BroadcastReceiver() {
         @Override
@@ -60,6 +65,7 @@ public class MainActivity extends Activity {
                 if (intent.hasExtra(PlaybackService.EXTRA_SONG_ID)) {
                     payload.put("songId", intent.getStringExtra(PlaybackService.EXTRA_SONG_ID));
                 }
+
                 if (intent.hasExtra(PlaybackService.EXTRA_FAVORITE)) {
                     payload.put("favorite", intent.getBooleanExtra(PlaybackService.EXTRA_FAVORITE, false));
                 }
@@ -216,6 +222,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openBackupSavePicker(String backupJson, String fileName) {
+        pendingBackupJson = backupJson;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/json")
+            .putExtra(Intent.EXTRA_TITLE, fileName)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_BACKUP);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            pendingBackupJson = null;
+            android.util.Log.e("SithWave", "Could not open the backup save picker.", error);
+            notifyBackupExportError("Android ne može otvoriti odabir lokacije za spremanje.");
+        }
+    }
+
+    private void notifyBackupExportError(String message) {
+        if (webView == null) return;
+        String quotedMessage = JSONObject.quote(message);
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "window.onNativeBackupExportError&&window.onNativeBackupExportError(" + quotedMessage + ")",
+                    null
+                );
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -227,6 +262,33 @@ public class MainActivity extends Activity {
                 backupFileCallback.onReceiveValue(result);
                 backupFileCallback = null;
             }
+            return;
+        }
+        if (requestCode == REQUEST_SAVE_BACKUP) {
+            String backupJson = pendingBackupJson;
+            pendingBackupJson = null;
+            if (resultCode != RESULT_OK) return;
+            Uri destination = data == null ? null : data.getData();
+            if (destination == null || backupJson == null) {
+                notifyBackupExportError("Nije odabrana lokacija za spremanje sigurnosne kopije.");
+                return;
+            }
+            backupWriter.execute(() -> {
+                try (OutputStream stream = getContentResolver().openOutputStream(destination, "w")) {
+                    if (stream == null) throw new IOException("Odabranu datoteku nije moguće otvoriti za pisanje.");
+                    stream.write(backupJson.getBytes(StandardCharsets.UTF_8));
+                } catch (IOException | SecurityException error) {
+                    android.util.Log.e("SithWave", "Could not save the library backup.", error);
+                    notifyBackupExportError("Sigurnosna kopija nije se mogla spremiti: " +
+                        (error.getMessage() == null ? "pogreška pri pisanju datoteke." : error.getMessage()));
+                    return;
+                }
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("window.onNativeBackupExported&&window.onNativeBackupExported()", null);
+                    }
+                });
+            });
             return;
         }
         if (requestCode != REQUEST_MUSIC_FOLDER || resultCode != RESULT_OK || data == null || data.getData() == null) return;
@@ -330,6 +392,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         unregisterReceiver(mediaEventReceiver);
         folderScanner.shutdown();
+        backupWriter.shutdown();
         if (backupFileCallback != null) {
             backupFileCallback.onReceiveValue(null);
             backupFileCallback = null;
@@ -346,6 +409,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void selectMusicFolder() {
             runOnUiThread(MainActivity.this::openFolderPicker);
+        }
+
+        @JavascriptInterface
+        public void exportBackup(String backupJson, String fileName) {
+            if (backupJson == null || fileName == null) {
+                notifyBackupExportError("Podaci sigurnosne kopije nisu valjani.");
+                return;
+            }
+            runOnUiThread(() -> openBackupSavePicker(backupJson, fileName));
         }
 
         @JavascriptInterface
