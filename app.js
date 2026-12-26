@@ -1,4 +1,4 @@
-const DEFAULT_ARTWORK = './Izgled.png';
+const DEFAULT_ARTWORK = './default-artwork.png';
 const MAX_MEDIA_ARTWORK_BLOB_BYTES = 128 * 1024;
 const PLAYER_ICONS = {
   play: '<path fill="currentColor" stroke="none" d="m8 5 12 7-12 7z"/>',
@@ -87,12 +87,6 @@ function saveCurrentSortPreference() {
   }
 }
 
-document.getElementById('mobile-options-toggle').onclick = (e) => {
-  const toolbar = document.querySelector('.toolbar');
-  const expanded = toolbar.classList.toggle('filters-open');
-  e.currentTarget.setAttribute('aria-expanded', String(expanded));
-};
-
 function playerIcon(name) {
   return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${PLAYER_ICONS[name]}</svg>`;
 }
@@ -126,6 +120,50 @@ function updateShuffleControl() {
   button.title = label;
   button.setAttribute('aria-label', label);
   button.setAttribute('aria-pressed', String(state.shuffle));
+}
+
+function updateLoopControl() {
+  const loopButton = document.getElementById('fp-loop');
+  const loopLabel = state.loopMode === 'one'
+    ? 'Ponavljanje trenutne pjesme'
+    : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
+  if (loopButton) {
+    loopButton.classList.toggle('active', state.loopMode !== 'off');
+    loopButton.title = loopLabel;
+    loopButton.setAttribute('aria-label', loopLabel);
+  }
+  const badge = document.getElementById('loop-one-badge');
+  if (badge) badge.hidden = state.loopMode !== 'one';
+  const settingsSelect = document.getElementById('settings-loop-mode');
+  if (settingsSelect) settingsSelect.value = state.loopMode;
+}
+
+function setNavigationDrawerOpen(isOpen, restoreFocus = false) {
+  const drawer = document.getElementById('navigation-drawer');
+  const scrim = document.getElementById('drawer-scrim');
+  if (!drawer || !scrim) return;
+  const drawerButton = document.getElementById('btn-open-drawer');
+  if (!isOpen && drawer.contains(document.activeElement)) {
+    drawerButton?.focus({ preventScroll: true });
+  }
+  drawer.classList.toggle('open', isOpen);
+  drawer.setAttribute('aria-hidden', String(!isOpen));
+  scrim.hidden = !isOpen;
+  document.getElementById('btn-open-drawer')?.setAttribute('aria-expanded', String(isOpen));
+  document.body.classList.toggle('drawer-open', isOpen);
+  if (isOpen) {
+    document.getElementById('btn-close-drawer')?.focus({ preventScroll: true });
+  } else if (restoreFocus) {
+    drawerButton?.focus({ preventScroll: true });
+  }
+}
+
+function openNavigationDrawer() {
+  setNavigationDrawerOpen(true);
+}
+
+function closeNavigationDrawer(restoreFocus = false) {
+  setNavigationDrawerOpen(false, restoreFocus);
 }
 
 let activeAppHistoryState = null;
@@ -1180,6 +1218,10 @@ window.onSithWaveBack = () => {
     else hideModal(visibleModal.id);
     return true;
   }
+  if (document.getElementById('navigation-drawer')?.classList.contains('open')) {
+    closeNavigationDrawer();
+    return true;
+  }
   if (!player.classList.contains('hidden')) {
     hideFullPlayer();
     return true;
@@ -1571,12 +1613,17 @@ function populateProfileSelectors() {
     }).join('');
   const fpSel = document.getElementById('fp-profile-select');
   const ctxSel = document.getElementById('context-profile-select');
+  const managerSel = document.getElementById('profile-manager-select');
   fpSel.innerHTML = optionsHtml;
   ctxSel.innerHTML = optionsHtml;
+  if (managerSel) managerSel.innerHTML = optionsHtml;
 
   const activeId = getActiveProfileId();
   fpSel.value = activeId;
   ctxSel.value = activeId;
+  if (managerSel) managerSel.value = activeId;
+  const deleteProfileButton = document.getElementById('delete-profile');
+  if (deleteProfileButton) deleteProfileButton.disabled = !managerSel || ['off', 'default'].includes(managerSel.value);
 
   const starsBox = document.getElementById('stars-container');
   starsBox.classList.toggle('hidden', activeId === 'off');
@@ -1764,6 +1811,12 @@ function pushLibraryHistory(previousView) {
   activeAppHistoryState = entry;
 }
 
+function focusFirstModalControl(modal) {
+  const firstControl = [...modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')]
+    .find((control) => !control.hidden);
+  firstControl?.focus({ preventScroll: true });
+}
+
 function showModal(id) {
   const modal = document.getElementById(id);
   if (!modal || !modal.classList.contains('hidden')) return;
@@ -1777,6 +1830,7 @@ function showModal(id) {
   history.pushState(entry, '', location.href);
   activeAppHistoryState = entry;
   modal.classList.remove('hidden');
+  focusFirstModalControl(modal);
 }
 
 function hideModal(id) {
@@ -1805,6 +1859,7 @@ function replaceTopModal(previousId, nextId) {
     activeAppHistoryState = entry;
     previous.classList.add('hidden');
     next.classList.remove('hidden');
+    focusFirstModalControl(next);
     return;
   }
   hideModal(previousId);
@@ -1824,7 +1879,7 @@ function initializeLibraryHistory() {
   restoreAppHistoryState(entry);
 }
 
-function activateTab(tab) {
+function activateTab(tab, shouldScroll = true) {
   if (!tab) return;
   const previousView = captureLibraryView();
   const nextTab = tab.dataset.tab;
@@ -1837,12 +1892,8 @@ function activateTab(tab) {
     tab.classList.toggle('active', tab.dataset.tab === state.tab);
   });
 
-  const toolbar = document.querySelector('.toolbar');
-  const filterToggle = document.getElementById('mobile-options-toggle');
-  toolbar.classList.remove('filters-open');
-  filterToggle.setAttribute('aria-expanded', 'false');
   document.getElementById('main-view').scrollTop = 0;
-  tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  if (shouldScroll) tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   renderAll();
   if (viewChanged) pushLibraryHistory(previousView);
 }
@@ -1970,7 +2021,10 @@ function renderList() {
   editPlBtn.hidden = state.tab !== 'playlists' || !state.selectedGroup || !state.playlists[state.selectedGroup];
   playContextBtn.hidden = state.tab === 'playlists' && !state.selectedGroup;
   playContextBtn.querySelector('span').textContent =
-    state.tab === 'playlists' && state.selectedGroup ? 'Pusti nasumično' : 'Pusti sve';
+    state.tab === 'playlists' && state.selectedGroup ? 'Pusti nasumično' : 'Nasumična reprodukcija';
+  document.querySelectorAll('.quick-card').forEach((card) => {
+    card.classList.toggle('active', card.dataset.shortcutTab === state.tab);
+  });
 
   if (isGroupRoot) {
     container.className = 'list-view-cards grouped-directory';
@@ -2144,19 +2198,12 @@ function updateSortControls() {
   const label = document.getElementById('sort-label');
   const select = document.getElementById('sort-select');
   const direction = document.getElementById('sort-dir-btn');
+  const sortOpen = document.getElementById('sort-open-btn');
   const viewMode = document.getElementById('view-mode-btn');
-  if (!label || !select || !direction || !viewMode) return;
-  const toolbar = document.querySelector('.toolbar');
-  const inlineActions = fields.length < 2;
+  if (!label || !select || !direction || !sortOpen || !viewMode) return;
   const hideViewMode = ['playlists', 'artists', 'albums', 'genres'].includes(state.tab) && !state.selectedGroup;
-  toolbar.classList.toggle('toolbar-inline-actions', inlineActions);
-  toolbar.classList.toggle('toolbar-inline-no-direction', fields.length === 0);
-  toolbar.classList.toggle('toolbar-inline-no-view', inlineActions && hideViewMode);
   viewMode.hidden = hideViewMode;
-  if (inlineActions) {
-    toolbar.classList.remove('filters-open');
-    document.getElementById('mobile-options-toggle').setAttribute('aria-expanded', 'false');
-  }
+  sortOpen.hidden = fields.length === 0;
 
   label.textContent = fields.length === 1
     ? SORT_FIELDS[fields[0]]
@@ -2165,10 +2212,14 @@ function updateSortControls() {
   select.hidden = fields.length < 2;
   if (fields.length > 1) select.value = state.sortBy;
   direction.hidden = fields.length === 0;
-  direction.textContent = state.sortAsc ? '↑' : '↓';
+  direction.textContent = `${state.sortAsc ? '↑' : '↓'} ${state.sortAsc ? 'Uzlazno' : 'Silazno'}`;
   const directionLabel = state.sortAsc ? 'uzlazno' : 'silazno';
   direction.title = `Sortirano po ${SORT_FIELDS[state.sortBy] || 'datumu dodavanja'} (${directionLabel}); promijeni redoslijed`;
   direction.setAttribute('aria-label', `Promijeni redoslijed sortiranja, trenutno ${directionLabel}`);
+  viewMode.title = ['Kartice', 'Kompaktan popis', 'Mreža'][state.viewMode];
+  viewMode.setAttribute('aria-label', `Promijeni prikaz, trenutno ${viewMode.title}`);
+  const displayMode = document.getElementById('display-mode-select');
+  if (displayMode) displayMode.value = String(state.viewMode);
 }
 
 function formatTime(sec) {
@@ -2258,17 +2309,45 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     await writeMetaTransaction();
   }
-  document.getElementById('sort-select').value = state.sortBy;
-  document.getElementById('sort-dir-btn').textContent = state.sortAsc ? '↑' : '↓';
   updateShuffleControl();
-  const loopBtn = document.getElementById('fp-loop');
-  document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
-  loopBtn.classList.toggle('active', state.loopMode !== 'off');
+  updateLoopControl();
   document.getElementById('mini-play').innerHTML = playerIcon('play');
   document.getElementById('fp-play').innerHTML = playerIcon('play');
   renderAll();
   initializeLibraryHistory();
 
+  document.getElementById('btn-open-drawer').onclick = openNavigationDrawer;
+  document.getElementById('btn-close-drawer').onclick = () => closeNavigationDrawer(true);
+  document.getElementById('drawer-scrim').onclick = () => closeNavigationDrawer(true);
+  document.querySelectorAll('.drawer-action').forEach((button) => {
+    button.addEventListener('click', () => closeNavigationDrawer());
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && document.getElementById('navigation-drawer').classList.contains('open')) {
+      closeNavigationDrawer(true);
+    }
+  });
+  document.getElementById('btn-open-profile-manager').onclick = () => {
+    populateProfileSelectors();
+    showModal('modal-profile-manager');
+  };
+  document.getElementById('btn-open-view-style').onclick = () => {
+    document.getElementById('display-mode-select').value = String(state.viewMode);
+    showModal('modal-view-style');
+  };
+  document.getElementById('btn-open-settings').onclick = () => {
+    document.getElementById('settings-shuffle').checked = state.shuffle;
+    document.getElementById('settings-loop-mode').value = state.loopMode;
+    showModal('modal-settings');
+  };
+  document.getElementById('close-sort').onclick = () => hideModal('modal-sort');
+  document.getElementById('close-profile-manager').onclick = () => hideModal('modal-profile-manager');
+  document.getElementById('close-view-style').onclick = () => hideModal('modal-view-style');
+  document.getElementById('close-settings').onclick = () => hideModal('modal-settings');
+  document.getElementById('create-profile-from-manager').onclick = () => {
+    document.getElementById('new-profile-name').value = '';
+    replaceTopModal('modal-profile-manager', 'modal-profile');
+  };
   document.getElementById('btn-backup').onclick = () => showModal('modal-backup');
   document.getElementById('close-backup').onclick = () => hideModal('modal-backup');
   document.getElementById('export-backup').onclick = () => {
@@ -2333,7 +2412,17 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('file-input').onchange = handleFileInputChange;
 
   document.querySelectorAll('.tab').forEach((tab) => {
-    tab.onclick = () => activateTab(tab);
+    tab.onclick = () => {
+      const inDrawer = !!tab.closest('#drawer-nav');
+      if (inDrawer) closeNavigationDrawer();
+      activateTab(tab, !inDrawer);
+    };
+  });
+  document.querySelectorAll('[data-shortcut-tab]').forEach((card) => {
+    card.onclick = () => {
+      const tab = document.querySelector(`#drawer-nav .tab[data-tab="${card.dataset.shortcutTab}"]`);
+      activateTab(tab, false);
+    };
   });
 
   document.getElementById('back-group-btn').onclick = () => {
@@ -2431,12 +2520,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     swipeStart = null;
     if (start.axis !== 'horizontal' || Math.abs(deltaX) < 80 || Math.abs(deltaY) > 60) return;
 
-    const tabs = [...document.querySelectorAll('.tab')];
+    const tabsById = new Map();
+    document.querySelectorAll('#drawer-nav .tab, #category-tabs .tab').forEach((tab) => {
+      if (!tabsById.has(tab.dataset.tab)) tabsById.set(tab.dataset.tab, tab);
+    });
+    const tabs = [...tabsById.values()];
     const currentIndex = tabs.findIndex((tab) => tab.dataset.tab === state.tab);
     const nextIndex = deltaX < 0 ? currentIndex + 1 : currentIndex - 1;
     suppressClickUntil = Date.now() + 450;
     if (nextIndex < 0 || nextIndex >= tabs.length) return;
-    activateTab(tabs[nextIndex]);
+    activateTab(tabs[nextIndex], false);
   }, { passive: true });
   const cancelSwipe = (event) => {
     if (swipeStart && event.pointerId === swipeStart.pointerId) swipeStart = null;
@@ -2458,6 +2551,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     saveMeta();
     renderList();
   };
+  document.getElementById('sort-open-btn').onclick = () => showModal('modal-sort');
   document.getElementById('sort-dir-btn').onclick = () => {
     if (!(SORT_CONTEXT_FIELDS[getSortContextKey()] || []).length) return;
     state.sortAsc = !state.sortAsc;
@@ -2468,8 +2562,17 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
   document.getElementById('view-mode-btn').onclick = () => {
     state.viewMode = (state.viewMode + 1) % 3;
+    document.getElementById('display-mode-select').value = String(state.viewMode);
     saveMeta();
     renderList();
+  };
+  document.getElementById('display-mode-select').onchange = (event) => {
+    const mode = Number(event.target.value);
+    if (![0, 1, 2].includes(mode)) return;
+    state.viewMode = mode;
+    saveMeta();
+    renderList();
+    updateSortControls();
   };
 
   document.getElementById('btn-play-context').onclick = () => {
@@ -2484,7 +2587,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     state.currentQueue = songs;
     state.history = [];
-    const startIdx = state.shuffle ? pickNextWeightedIndex() : 0;
+    if (!state.shuffle) {
+      state.shuffle = true;
+      updateShuffleControl();
+      syncNativePlaybackOptions(true);
+      saveMeta();
+    }
+    const startIdx = pickNextWeightedIndex();
     playSongAt(startIdx, false);
   };
 
@@ -2499,6 +2608,46 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
   document.getElementById('fp-profile-select').onchange = (e) => onProfileChange(e.target.value);
   document.getElementById('context-profile-select').onchange = (e) => onProfileChange(e.target.value);
+  document.getElementById('profile-manager-select').onchange = (event) => {
+    onProfileChange(event.target.value);
+    document.getElementById('delete-profile').disabled = ['off', 'default'].includes(event.target.value);
+  };
+  document.getElementById('delete-profile').onclick = () => {
+    const profileId = document.getElementById('profile-manager-select').value;
+    const profile = state.profiles[profileId];
+    if (!profile || profileId === 'default') return;
+    if (!confirm(`Obrisati profil "${profile.name}" i njegove ocjene?`)) return;
+    delete state.profiles[profileId];
+    if (state.activeGlobalProfile === profileId) state.activeGlobalProfile = 'default';
+    Object.values(state.playlists).forEach((playlist) => {
+      if (playlist.profileId === profileId) playlist.profileId = 'default';
+    });
+    saveMeta();
+    renderAll();
+  };
+  document.getElementById('settings-shuffle').onchange = (event) => {
+    state.shuffle = event.target.checked;
+    updateShuffleControl();
+    syncNativePlaybackOptions(true);
+    saveMeta();
+    showPlaybackToast(`Pametni shuffle ${state.shuffle ? 'uključen' : 'isključen'}`);
+  };
+  document.getElementById('settings-loop-mode').onchange = (event) => {
+    if (!['all', 'one', 'off'].includes(event.target.value)) return;
+    state.loopMode = event.target.value;
+    updateLoopControl();
+    syncNativePlaybackOptions();
+    const song = state.currentQueue[state.currentIndex];
+    if (song) updateMediaSession(song);
+    saveMeta();
+  };
+  document.getElementById('reset-sort-preferences').onclick = () => {
+    if (!confirm('Vrati zadani način sortiranja za sve kartice?')) return;
+    state.sortPreferences = createDefaultSortPreferences();
+    applySortPreferenceForView();
+    saveMeta();
+    renderAll();
+  };
 
   document.querySelectorAll('.star-btn').forEach((btn) => {
     btn.onclick = () => {
@@ -2785,13 +2934,10 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
       if (['all', 'one', 'off'].includes(payload.loopMode) && state.loopMode !== payload.loopMode) {
         state.loopMode = payload.loopMode;
-        document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
-        const loopButton = document.getElementById('fp-loop');
-        loopButton.classList.toggle('active', state.loopMode !== 'off');
-        const label = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
-        loopButton.title = label;
-        loopButton.setAttribute('aria-label', label);
-        optionMessage = label;
+        updateLoopControl();
+        optionMessage = state.loopMode === 'one'
+          ? 'Ponavljanje trenutne pjesme'
+          : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
         optionsChanged = true;
       }
       if (optionMessage) showPlaybackToast(optionMessage);
@@ -2806,12 +2952,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     } else if (action === 'loop' && ['all', 'one', 'off'].includes(payload.loopMode)) {
       const changed = state.loopMode !== payload.loopMode;
       state.loopMode = payload.loopMode;
-      document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
-      const loopButton = document.getElementById('fp-loop');
-      loopButton.classList.toggle('active', state.loopMode !== 'off');
-      const label = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
-      loopButton.title = label;
-      loopButton.setAttribute('aria-label', label);
+      updateLoopControl();
+      const label = state.loopMode === 'one'
+        ? 'Ponavljanje trenutne pjesme'
+        : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
       if (changed) showPlaybackToast(label);
       saveMeta();
     }
@@ -2828,14 +2972,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (song) updateMediaSession(song);
     saveMeta();
   };
-  document.getElementById('fp-loop').onclick = (e) => {
+  document.getElementById('fp-loop').onclick = () => {
     const modes = ['all', 'one', 'off'];
     state.loopMode = modes[(modes.indexOf(state.loopMode) + 1) % 3];
-    document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
-    e.currentTarget.classList.toggle('active', state.loopMode !== 'off');
     const loopLabel = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
-    e.currentTarget.title = loopLabel;
-    e.currentTarget.setAttribute('aria-label', loopLabel);
+    updateLoopControl();
     showPlaybackToast(loopLabel);
     syncNativePlaybackOptions();
     const song = state.currentQueue[state.currentIndex];

@@ -31,7 +31,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode appVersionCode
-        versionName '1.6'
+        versionName '2.0'
     }
 
     compileOptions {
@@ -61,7 +61,7 @@ dependencies {
 tasks.register('copySithWaveWebAssets', Copy) {
     from(rootProject.projectDir.parentFile) {
         include 'index.html', 'app.js', 'style.css', 'manifest.json', 'sw.js'
-        include 'Izgled.png', 'sithwave-icon.png', 'default-artwork.png'
+        include 'Izgled.png', 'LogoPic.jpeg', 'icon.png', 'sithwave-icon.png', 'default-artwork.png'
     }
     into("$projectDir/src/main/assets/public")
 }

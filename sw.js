@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sithwave-v11';
+const CACHE_NAME = 'sithwave-v12';
 const ASSETS = [
     './',
     './index.html',
@@ -6,7 +6,10 @@ const ASSETS = [
     './app.js',
     './manifest.json',
     './Izgled.png',
-    './sithwave-icon.png'
+    './LogoPic.jpeg',
+    './icon.png',
+    './sithwave-icon.png',
+    './default-artwork.png'
 ];
 
 self.addEventListener('install', (e) => {
