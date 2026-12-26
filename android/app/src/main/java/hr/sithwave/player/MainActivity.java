@@ -296,7 +296,12 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (webView != null) {
-            webView.evaluateJavascript("window.onSithWaveBack&&window.onSithWaveBack()", null);
+            webView.evaluateJavascript(
+                "(function(){return window.onSithWaveBack ? window.onSithWaveBack() : false;})()",
+                value -> {
+                    if (!"true".equals(value)) MainActivity.super.onBackPressed();
+                }
+            );
         } else {
             super.onBackPressed();
         }

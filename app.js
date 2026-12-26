@@ -21,6 +21,18 @@ function syncNativePlaybackOptions() {
   }
 }
 
+let activeAppHistoryState = null;
+let playbackToastTimeout = null;
+
+function showPlaybackToast(message) {
+  const toast = document.getElementById('player-toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add('visible');
+  clearTimeout(playbackToastTimeout);
+  playbackToastTimeout = setTimeout(() => toast.classList.remove('visible'), 2000);
+}
+
 // ===== STANJE APLIKACIJE =====
 const state = {
   songs: [],
@@ -850,8 +862,22 @@ window.onNativeFolderError = (message) => {
 };
 window.onSithWaveBack = () => {
   const player = document.getElementById('full-player');
-  if (!player.classList.contains('hidden')) hideFullPlayer();
-  else showAllSongs();
+  const visibleModal = [...document.querySelectorAll('.modal')].reverse()
+    .find((modal) => !modal.classList.contains('hidden'));
+  if (visibleModal) {
+    if (Array.isArray(history.state?.modals) && history.state.modals.length) history.back();
+    else hideModal(visibleModal.id);
+    return true;
+  }
+  if (!player.classList.contains('hidden')) {
+    hideFullPlayer();
+    return true;
+  }
+  if (history.state?.sithWaveView === 'player' || (history.state?.navDepth || 0) > 0) {
+    history.back();
+    return true;
+  }
+  return false;
 };
 
 // ===== AUDIO ENGINE, EQUALIZER I BRZINA =====
@@ -859,6 +885,7 @@ const audio = new Audio();
 audio.crossOrigin = 'anonymous';
 audio.preload = 'auto';
 let audioCtx, sourceNode, eqFilters = [];
+let activeSeek = false;
 let currentAudioUrl = null;
 
 function initAudioGraph() {
@@ -1310,7 +1337,18 @@ function showFullPlayer(pushHistory = true) {
   const player = document.getElementById('full-player');
   if (!player.classList.contains('hidden')) return;
   player.classList.remove('hidden');
-  if (pushHistory) history.pushState({ sithWaveView: 'player' }, '', location.href);
+  if (pushHistory) {
+    const current = replaceCurrentHistoryView();
+    const entry = {
+      ...current,
+      sithWaveView: 'player',
+      navDepth: Number.isInteger(current.navDepth) ? current.navDepth : 0,
+      view: captureLibraryView(),
+      modals: Array.isArray(current.modals) ? current.modals : []
+    };
+    history.pushState(entry, '', location.href);
+    activeAppHistoryState = entry;
+  }
 }
 
 function hideFullPlayer(fromHistory = false) {
@@ -1321,7 +1359,6 @@ function hideFullPlayer(fromHistory = false) {
 }
 
 function clearSearch() {
-  state.selectedGroup = null;
   state.search = '';
   const searchInput = document.getElementById('search-input');
   const clearButton = document.getElementById('clear-search');
@@ -1329,9 +1366,151 @@ function clearSearch() {
   if (clearButton) clearButton.hidden = true;
 }
 
+function captureLibraryView() {
+  return {
+    tab: state.tab,
+    selectedGroup: state.selectedGroup,
+    search: state.search,
+    scrollTop: document.getElementById('main-view')?.scrollTop || 0
+  };
+}
+
+function replaceCurrentHistoryView() {
+  let current = activeAppHistoryState || history.state;
+  if (!current || !['library', 'player'].includes(current.sithWaveView)) {
+    current = {
+      sithWaveView: 'library',
+      navDepth: 0,
+      modals: [],
+      view: captureLibraryView()
+    };
+  }
+  const entry = { ...current, view: captureLibraryView() };
+  history.replaceState(entry, '', location.href);
+  activeAppHistoryState = entry;
+  return entry;
+}
+
+function restoreLibraryView(view) {
+  if (!view || typeof view !== 'object') return;
+  const validTabs = ['all', 'favorites', 'recent', 'most-played', 'playlists', 'artists', 'albums', 'genres'];
+  if (validTabs.includes(view.tab)) state.tab = view.tab;
+  state.selectedGroup = typeof view.selectedGroup === 'string' ? view.selectedGroup : null;
+  state.search = typeof view.search === 'string' ? view.search : '';
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.tab === state.tab);
+  });
+  const searchInput = document.getElementById('search-input');
+  const clearButton = document.getElementById('clear-search');
+  searchInput.value = state.search;
+  clearButton.hidden = !state.search;
+  renderAll();
+  requestAnimationFrame(() => {
+    document.getElementById('main-view').scrollTop = Number.isFinite(view.scrollTop) ? view.scrollTop : 0;
+  });
+}
+
+function restoreAppHistoryState(entry) {
+  if (!entry || !['library', 'player'].includes(entry.sithWaveView)) return false;
+  activeAppHistoryState = entry;
+  const view = entry.view;
+  const mainView = document.getElementById('main-view');
+  const needsViewRestore = !view ||
+    view.tab !== state.tab ||
+    view.selectedGroup !== state.selectedGroup ||
+    view.search !== state.search ||
+    (Number.isFinite(view.scrollTop) && view.scrollTop !== mainView.scrollTop);
+  if (needsViewRestore) restoreLibraryView(view);
+  document.getElementById('full-player').classList.toggle('hidden', entry.sithWaveView !== 'player');
+  const visibleModals = new Set(Array.isArray(entry.modals) ? entry.modals : []);
+  document.querySelectorAll('.modal').forEach((modal) => {
+    modal.classList.toggle('hidden', !visibleModals.has(modal.id));
+  });
+  return true;
+}
+
+function pushLibraryHistory(previousView) {
+  const current = activeAppHistoryState || history.state || {};
+  const previous = { ...current, view: previousView };
+  history.replaceState(previous, '', location.href);
+  const entry = {
+    ...previous,
+    sithWaveView: 'library',
+    navDepth: (Number.isInteger(previous.navDepth) ? previous.navDepth : 0) + 1,
+    view: captureLibraryView(),
+    modals: Array.isArray(previous.modals) ? previous.modals : []
+  };
+  history.pushState(entry, '', location.href);
+  activeAppHistoryState = entry;
+}
+
+function showModal(id) {
+  const modal = document.getElementById(id);
+  if (!modal || !modal.classList.contains('hidden')) return;
+  const current = replaceCurrentHistoryView();
+  const currentModals = Array.isArray(current.modals) ? current.modals : [];
+  const entry = {
+    ...current,
+    view: captureLibraryView(),
+    modals: [...currentModals, id]
+  };
+  history.pushState(entry, '', location.href);
+  activeAppHistoryState = entry;
+  modal.classList.remove('hidden');
+}
+
+function hideModal(id) {
+  const modal = document.getElementById(id);
+  if (!modal || modal.classList.contains('hidden')) return;
+  const current = activeAppHistoryState || history.state;
+  const currentModals = Array.isArray(current?.modals) ? current.modals : [];
+  modal.classList.add('hidden');
+  if (currentModals[currentModals.length - 1] === id) {
+    history.back();
+  } else if (currentModals.includes(id)) {
+    const entry = { ...current, modals: currentModals.filter((modalId) => modalId !== id) };
+    history.replaceState(entry, '', location.href);
+    activeAppHistoryState = entry;
+  }
+}
+
+function replaceTopModal(previousId, nextId) {
+  const previous = document.getElementById(previousId);
+  const next = document.getElementById(nextId);
+  const current = activeAppHistoryState || history.state;
+  const modals = Array.isArray(current?.modals) ? current.modals : [];
+  if (previous && next && modals[modals.length - 1] === previousId) {
+    const entry = { ...current, modals: [...modals.slice(0, -1), nextId] };
+    history.replaceState(entry, '', location.href);
+    activeAppHistoryState = entry;
+    previous.classList.add('hidden');
+    next.classList.remove('hidden');
+    return;
+  }
+  hideModal(previousId);
+  showModal(nextId);
+}
+
+function initializeLibraryHistory() {
+  const current = history.state;
+  const entry = {
+    ...(current && current.sithWaveView === 'library' ? current : {}),
+    sithWaveView: 'library',
+    navDepth: Number.isInteger(current?.navDepth) && current.navDepth >= 0 ? current.navDepth : 0,
+    view: current?.view && typeof current.view === 'object' ? current.view : captureLibraryView(),
+    modals: []
+  };
+  history.replaceState(entry, '', location.href);
+  restoreAppHistoryState(entry);
+}
+
 function activateTab(tab) {
   if (!tab) return;
-  state.tab = tab.dataset.tab;
+  const previousView = captureLibraryView();
+  const nextTab = tab.dataset.tab;
+  const viewChanged = previousView.tab !== nextTab || previousView.selectedGroup !== null || previousView.search !== '';
+  state.tab = nextTab;
   state.selectedGroup = null;
   clearSearch();
   document.querySelectorAll('.tab').forEach((tab) => {
@@ -1345,10 +1524,7 @@ function activateTab(tab) {
   document.getElementById('main-view').scrollTop = 0;
   tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   renderAll();
-}
-
-function showAllSongs() {
-  activateTab(document.querySelector('.tab[data-tab="all"]'));
+  if (viewChanged) pushLibraryHistory(previousView);
 }
 
 function formatSongCount(count) {
@@ -1363,6 +1539,15 @@ function formatSongCount(count) {
 function firstLetter(value) {
   const letter = String(value).trim().charAt(0).toLocaleUpperCase('hr');
   return /^\p{L}$/u.test(letter) ? letter : '#';
+}
+
+function initializeAlphabetIndex(container, alphabetIndex, letters) {
+  if (!letters.length) return;
+  container.classList.add('has-alphabet-index');
+  alphabetIndex.innerHTML = letters.map((letter, index) =>
+    `<button type="button" class="alphabet-jump" data-target="${index}" aria-label="Slovo ${escapeHtml(letter)}">${escapeHtml(letter)}</button>`
+  ).join('');
+  alphabetIndex.hidden = false;
 }
 
 function representativeCover(songs) {
@@ -1405,13 +1590,19 @@ function getFilteredSongs() {
     );
   }
 
-  if (state.tab !== 'recent') {
+  if (state.tab !== 'recent' || state.sortManuallySelected) {
+    const valueForSort = (song) => {
+      const value = song[state.sortBy];
+      if (value !== null && value !== undefined && String(value).trim()) return String(value);
+      return state.sortBy === 'genre' ? 'Bez žanra'
+        : ['artist', 'album'].includes(state.sortBy) ? 'Unknown' : '';
+    };
     list.sort((a, b) => {
       let res = 0;
       if (state.sortBy === 'rating') res = getSongRating(a.id) - getSongRating(b.id);
       else if (state.sortBy === 'added') res = a.addedAt - b.addedAt;
       else if (state.sortBy === 'plays') res = (a.playCount || 0) - (b.playCount || 0);
-      else res = String(a[state.sortBy] || '').localeCompare(String(b[state.sortBy] || ''), 'hr');
+      else res = valueForSort(a).localeCompare(valueForSort(b), 'hr');
       return state.sortAsc ? res : -res;
     });
   }
@@ -1444,6 +1635,7 @@ function renderList() {
 
   alphabetIndex.hidden = true;
   alphabetIndex.innerHTML = '';
+  container.classList.remove('has-alphabet-index');
   const isGroupRoot = ['playlists', 'artists', 'albums', 'genres'].includes(state.tab) && !state.selectedGroup;
   contextProfileSelect.hidden = state.tab === 'playlists' && !state.selectedGroup;
   backBtn.classList.toggle('hidden', !state.selectedGroup);
@@ -1489,7 +1681,7 @@ function renderList() {
 
     const query = state.search.trim().toLocaleLowerCase('hr');
     if (query) entries = entries.filter((entry) => entry.name.toLocaleLowerCase('hr').includes(query));
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'hr'));
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'hr') * (state.sortAsc ? 1 : -1));
     subEl.textContent = `${entries.length} ${rowCountLabel}`;
 
     const letters = [];
@@ -1518,16 +1710,17 @@ function renderList() {
         !state.songs.length
       );
     } else {
-      alphabetIndex.innerHTML = letters.map((letter, index) => `<button type="button" class="alphabet-jump" data-target="${index}" aria-label="Slovo ${escapeHtml(letter)}">${escapeHtml(letter)}</button>`).join('');
-      alphabetIndex.hidden = false;
+      initializeAlphabetIndex(container, alphabetIndex, letters);
     }
 
     container.querySelectorAll('[data-group]').forEach((el) => {
       el.onclick = () => {
+        const previousView = captureLibraryView();
         clearSearch();
         state.selectedGroup = el.dataset.group;
         document.getElementById('main-view').scrollTop = 0;
         renderAll();
+        pushLibraryHistory(previousView);
       };
     });
     return;
@@ -1556,18 +1749,39 @@ function renderList() {
     return;
   }
 
-  container.innerHTML = songs.map((s, idx) => {
+  const songItemMarkup = (s, idx) => {
     const details = [s.artist, s.album !== 'Unknown' ? s.album : '', s.genre, s.year].filter(Boolean);
     const playCount = s.playCount || 0;
     const badge = state.tab === 'most-played'
       ? `<span class="song-badge">${playCount} ${playCount === 1 ? 'slušanje' : 'slušanja'}</span>`
       : profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : '';
     return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${badge} </div>`;
-  }).join('');
+  };
+  const alphabeticalField = (state.tab !== 'recent' || state.sortManuallySelected) &&
+    ['title', 'artist', 'album', 'genre'].includes(state.sortBy) ? state.sortBy : null;
+  const rows = [];
+  const letters = [];
+  let currentLetter = null;
+  songs.forEach((song, index) => {
+    if (alphabeticalField) {
+      const label = song[alphabeticalField] || (alphabeticalField === 'genre' ? 'Bez žanra' : 'Unknown');
+      const letter = firstLetter(label);
+      if (letter !== currentLetter) {
+        currentLetter = letter;
+        const targetIndex = letters.length;
+        letters.push(letter);
+        rows.push(`<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`);
+      }
+    }
+    rows.push(songItemMarkup(song, index));
+  });
+  container.innerHTML = rows.join('');
+  initializeAlphabetIndex(container, alphabetIndex, letters);
 
   container.querySelectorAll('[data-idx]').forEach((el) => {
     el.onclick = () => {
       clearSearch();
+      replaceCurrentHistoryView();
       state.currentQueue = songs;
       state.history = [];
       playSongAt(Number(el.dataset.idx), false);
@@ -1665,9 +1879,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('mini-play').innerHTML = playerIcon('play');
   document.getElementById('fp-play').innerHTML = playerIcon('play');
   renderAll();
+  initializeLibraryHistory();
 
-  document.getElementById('btn-backup').onclick = () => document.getElementById('modal-backup').classList.remove('hidden');
-  document.getElementById('close-backup').onclick = () => document.getElementById('modal-backup').classList.add('hidden');
+  document.getElementById('btn-backup').onclick = () => showModal('modal-backup');
+  document.getElementById('close-backup').onclick = () => hideModal('modal-backup');
   document.getElementById('export-backup').onclick = () => {
     const backup = createLibraryBackup();
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
@@ -1688,7 +1903,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (file.size > 10 * 1024 * 1024) throw new Error('Sigurnosna kopija je veća od dopuštenih 10 MB.');
       const backup = validateBackupText(await file.text());
       const result = await restoreLibraryBackup(backup);
-      document.getElementById('modal-backup').classList.add('hidden');
+      hideModal('modal-backup');
       const message = result.unmatchedCount
         ? `Uvezeno pjesama: ${result.restoredCount}. Nije povezano: ${result.unmatchedCount}.`
         : `Sigurnosna kopija je uvezena. Povezano pjesama: ${result.restoredCount}.`;
@@ -1721,10 +1936,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.getElementById('back-group-btn').onclick = () => {
-    state.selectedGroup = null;
-    clearSearch();
-    document.getElementById('main-view').scrollTop = 0;
-    renderAll();
+    if (history.state?.navDepth > 0) history.back();
+    else {
+      state.selectedGroup = null;
+      clearSearch();
+      document.getElementById('main-view').scrollTop = 0;
+      renderAll();
+    }
   };
 
   const searchIn = document.getElementById('search-input');
@@ -1732,12 +1950,14 @@ window.addEventListener('DOMContentLoaded', async () => {
     state.search = searchIn.value;
     document.getElementById('clear-search').hidden = !state.search;
     renderList();
+    replaceCurrentHistoryView();
   };
   document.getElementById('clear-search').onclick = () => {
     searchIn.value = '';
     state.search = '';
     document.getElementById('clear-search').hidden = true;
     renderList();
+    replaceCurrentHistoryView();
   };
 
   const alphabetIndex = document.getElementById('alphabet-index');
@@ -1775,37 +1995,40 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
   alphabetIndex.addEventListener('pointerup', stopAlphabetDrag);
   alphabetIndex.addEventListener('pointercancel', stopAlphabetDrag);
+  alphabetIndex.addEventListener('lostpointercapture', stopAlphabetDrag);
 
   const mainView = document.getElementById('main-view');
   let swipeStart = null;
   let suppressClickUntil = 0;
-  mainView.addEventListener('touchstart', (event) => {
-    if (event.touches.length !== 1 ||
+  mainView.addEventListener('pointerdown', (event) => {
+    if (event.isPrimary === false ||
+        (event.pointerType === 'mouse' && event.button !== 0) ||
         event.target.closest('button, input, select, textarea, a, canvas, .alphabet-index, [data-no-swipe]')) {
       swipeStart = null;
       return;
     }
-    const touch = event.changedTouches[0];
-    swipeStart = { x: touch.clientX, y: touch.clientY };
-  }, { passive: true });
-  mainView.addEventListener('touchmove', (event) => {
-    if (!swipeStart) return;
-    const touch = event.changedTouches[0];
-    const deltaX = touch.clientX - swipeStart.x;
-    const deltaY = touch.clientY - swipeStart.y;
-    if (Math.abs(deltaY) > 24 && Math.abs(deltaY) > Math.abs(deltaX)) {
+    swipeStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, axis: null };
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (!swipeStart || event.pointerId !== swipeStart.pointerId) return;
+    const deltaX = event.clientX - swipeStart.x;
+    const deltaY = event.clientY - swipeStart.y;
+    if (swipeStart.axis === null && Math.abs(deltaY) > 20 && Math.abs(deltaY) > Math.abs(deltaX)) {
       swipeStart = null;
-    } else if (Math.abs(deltaX) > 16 && Math.abs(deltaX) > Math.abs(deltaY)) {
+    } else if (swipeStart.axis === null && Math.abs(deltaX) > 28 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
+      swipeStart.axis = 'horizontal';
+    }
+    if (swipeStart?.axis === 'horizontal') {
       event.preventDefault();
     }
   }, { passive: false });
-  mainView.addEventListener('touchend', (event) => {
-    if (!swipeStart) return;
-    const touch = event.changedTouches[0];
-    const deltaX = touch.clientX - swipeStart.x;
-    const deltaY = touch.clientY - swipeStart.y;
+  window.addEventListener('pointerup', (event) => {
+    if (!swipeStart || event.pointerId !== swipeStart.pointerId) return;
+    const start = swipeStart;
+    const deltaX = event.clientX - start.x;
+    const deltaY = event.clientY - start.y;
     swipeStart = null;
-    if (Math.abs(deltaX) < 80 || Math.abs(deltaY) > 60) return;
+    if (start.axis !== 'horizontal' || Math.abs(deltaX) < 80 || Math.abs(deltaY) > 60) return;
 
     const tabs = [...document.querySelectorAll('.tab')];
     const currentIndex = tabs.findIndex((tab) => tab.dataset.tab === state.tab);
@@ -1814,7 +2037,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (nextIndex < 0 || nextIndex >= tabs.length) return;
     activateTab(tabs[nextIndex]);
   }, { passive: true });
-  mainView.addEventListener('touchcancel', () => { swipeStart = null; }, { passive: true });
+  const cancelSwipe = (event) => {
+    if (swipeStart && event.pointerId === swipeStart.pointerId) swipeStart = null;
+  };
+  window.addEventListener('pointercancel', cancelSwipe);
+  window.addEventListener('lostpointercapture', cancelSwipe);
   mainView.addEventListener('click', (event) => {
     if (Date.now() >= suppressClickUntil) return;
     event.preventDefault();
@@ -1872,8 +2099,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
   });
 
-  document.getElementById('btn-create-profile').onclick = () => document.getElementById('modal-profile').classList.remove('hidden');
-  document.getElementById('cancel-profile').onclick = () => document.getElementById('modal-profile').classList.add('hidden');
+  document.getElementById('btn-create-profile').onclick = () => showModal('modal-profile');
+  document.getElementById('cancel-profile').onclick = () => hideModal('modal-profile');
   document.getElementById('save-profile').onclick = () => {
     const name = document.getElementById('new-profile-name').value.trim();
     if (!name) return;
@@ -1892,7 +2119,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     state.profiles[newId] = { id: newId, name, ratings };
     onProfileChange(newId);
     document.getElementById('new-profile-name').value = '';
-    document.getElementById('modal-profile').classList.add('hidden');
+    hideModal('modal-profile');
   };
 
   const togglePlay = () => {
@@ -1931,6 +2158,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
 
   audio.ontimeupdate = () => {
+    if (activeSeek) return;
     const ratio = audio.duration ? audio.currentTime / audio.duration : 0;
     document.getElementById('mini-progress-bar').style.width = `${ratio * 100}%`;
     document.getElementById('time-current').textContent = formatTime(audio.currentTime);
@@ -1947,20 +2175,22 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
 
   const waveform = document.getElementById('waveform-canvas');
-  let lastNativeSeekAt = 0;
-  const seekToTime = (position, forceNativeSeek = true) => {
+  let lastSeekAt = 0;
+  let activeSeekSurface = null;
+  const seekToTime = (position, forceCommit = true) => {
     const duration = window.SithWaveNative ? state.nativeDuration : audio.duration;
     if (!Number.isFinite(duration) || duration <= 0) return;
     const boundedPosition = Math.max(0, Math.min(duration, position));
-    if (window.SithWaveNative) {
-      state.nativePosition = boundedPosition;
-      if (forceNativeSeek || performance.now() - lastNativeSeekAt >= 100) {
+    const now = performance.now();
+    if (forceCommit || now - lastSeekAt >= 180) {
+      if (window.SithWaveNative) {
         window.SithWaveNative.seekTo(boundedPosition);
-        lastNativeSeekAt = performance.now();
+      } else {
+        audio.currentTime = boundedPosition;
       }
-    } else {
-      audio.currentTime = boundedPosition;
+      lastSeekAt = now;
     }
+    if (window.SithWaveNative) state.nativePosition = boundedPosition;
     const ratio = boundedPosition / duration;
     document.getElementById('mini-progress-bar').style.width = `${ratio * 100}%`;
     document.getElementById('time-current').textContent = formatTime(boundedPosition);
@@ -1968,32 +2198,56 @@ window.addEventListener('DOMContentLoaded', async () => {
     drawWaveform(ratio);
     updateSeekAccessibility(boundedPosition, duration);
   };
-  const seekFromPointer = (surface, event, forceNativeSeek = false) => {
+  const seekFromPointer = (surface, event, forceCommit = false) => {
     const rect = surface.getBoundingClientRect();
     if (!rect.width) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
     const duration = window.SithWaveNative ? state.nativeDuration : audio.duration;
-    seekToTime(ratio * duration, forceNativeSeek);
+    seekToTime(ratio * duration, forceCommit);
   };
   const bindSeekSurface = (surface) => {
     let seekingPointerId = null;
+    let lastRequestedPosition = 0;
     surface.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 && event.pointerType !== 'touch') return;
+      if (activeSeekSurface || (event.button !== 0 && event.pointerType !== 'touch')) return;
       event.preventDefault();
+      activeSeek = true;
+      activeSeekSurface = surface;
       seekingPointerId = event.pointerId;
       surface.setPointerCapture(event.pointerId);
       seekFromPointer(surface, event, true);
+      const duration = window.SithWaveNative ? state.nativeDuration : audio.duration;
+      const rect = surface.getBoundingClientRect();
+      lastRequestedPosition = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * duration;
     });
     surface.addEventListener('pointermove', (event) => {
-      if (event.pointerId === seekingPointerId) seekFromPointer(surface, event);
-    });
-    const endSeek = (event) => {
       if (event.pointerId !== seekingPointerId) return;
-      seekFromPointer(surface, event, true);
+      seekFromPointer(surface, event);
+      const duration = window.SithWaveNative ? state.nativeDuration : audio.duration;
+      const rect = surface.getBoundingClientRect();
+      if (rect.width && Number.isFinite(duration)) {
+        lastRequestedPosition = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * duration;
+      }
+    });
+    const endSeek = (event, useFinalPointerPosition) => {
+      if (event.pointerId !== seekingPointerId) return;
+      if (useFinalPointerPosition) {
+        seekFromPointer(surface, event, true);
+        const duration = window.SithWaveNative ? state.nativeDuration : audio.duration;
+        const rect = surface.getBoundingClientRect();
+        if (rect.width && Number.isFinite(duration)) {
+          lastRequestedPosition = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * duration;
+        }
+      } else {
+        seekToTime(lastRequestedPosition, true);
+      }
       seekingPointerId = null;
+      activeSeekSurface = null;
+      activeSeek = false;
     };
-    surface.addEventListener('pointerup', endSeek);
-    surface.addEventListener('pointercancel', endSeek);
+    surface.addEventListener('pointerup', (event) => endSeek(event, true));
+    surface.addEventListener('pointercancel', (event) => endSeek(event, false));
+    surface.addEventListener('lostpointercapture', (event) => endSeek(event, false));
     surface.addEventListener('keydown', (event) => {
       const duration = window.SithWaveNative ? state.nativeDuration : audio.duration;
       if (!Number.isFinite(duration) || duration <= 0) return;
@@ -2082,7 +2336,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       state.nativePlaying = action !== 'stop' && payload.playing === true;
       state.nativePosition = Number.isFinite(payload.position) ? payload.position : 0;
       state.nativeDuration = Number.isFinite(payload.duration) ? payload.duration : 0;
-      updateSeekAccessibility(state.nativePosition, state.nativeDuration);
+      if (!activeSeek) updateSeekAccessibility(state.nativePosition, state.nativeDuration);
       if (Number.isFinite(payload.rate)) {
         document.getElementById('speed-slider').value = payload.rate;
         document.getElementById('speed-val').textContent = `${payload.rate.toFixed(2)}x`;
@@ -2092,18 +2346,22 @@ window.addEventListener('DOMContentLoaded', async () => {
         renderList();
       }
       const progress = state.nativeDuration ? state.nativePosition / state.nativeDuration : 0;
-      document.getElementById('mini-progress-bar').style.width = `${progress * 100}%`;
-      document.getElementById('time-current').textContent = formatTime(state.nativePosition);
-      document.getElementById('time-total').textContent = formatTime(state.nativeDuration);
-      drawWaveform(progress);
+      if (!activeSeek) {
+        document.getElementById('mini-progress-bar').style.width = `${progress * 100}%`;
+        document.getElementById('time-current').textContent = formatTime(state.nativePosition);
+        document.getElementById('time-total').textContent = formatTime(state.nativeDuration);
+        drawWaveform(progress);
+      }
       document.getElementById('mini-play').innerHTML = playerIcon(state.nativePlaying ? 'pause' : 'play');
       document.getElementById('fp-play').innerHTML = playerIcon(state.nativePlaying ? 'pause' : 'play');
       document.getElementById('mini-play').setAttribute('aria-label', state.nativePlaying ? 'Pauziraj' : 'Pusti');
       document.getElementById('fp-play').setAttribute('aria-label', state.nativePlaying ? 'Pauziraj' : 'Pusti');
       let optionsChanged = stateChanged;
+      let optionMessage = '';
       if (typeof payload.shuffle === 'boolean' && state.shuffle !== payload.shuffle) {
         state.shuffle = payload.shuffle;
         document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
+        optionMessage = `Nasumično ${state.shuffle ? 'uključeno' : 'isključeno'}`;
         optionsChanged = true;
       }
       if (['all', 'one', 'off'].includes(payload.loopMode) && state.loopMode !== payload.loopMode) {
@@ -2114,14 +2372,19 @@ window.addEventListener('DOMContentLoaded', async () => {
         const label = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
         loopButton.title = label;
         loopButton.setAttribute('aria-label', label);
+        optionMessage = label;
         optionsChanged = true;
       }
+      if (optionMessage) showPlaybackToast(optionMessage);
       if (optionsChanged) saveMeta();
     } else if (action === 'shuffle' && typeof payload.shuffle === 'boolean') {
+      const changed = state.shuffle !== payload.shuffle;
       state.shuffle = payload.shuffle;
       document.getElementById('fp-shuffle').classList.toggle('active', state.shuffle);
+      if (changed) showPlaybackToast(`Nasumično ${state.shuffle ? 'uključeno' : 'isključeno'}`);
       saveMeta();
     } else if (action === 'loop' && ['all', 'one', 'off'].includes(payload.loopMode)) {
+      const changed = state.loopMode !== payload.loopMode;
       state.loopMode = payload.loopMode;
       document.getElementById('loop-one-badge').hidden = state.loopMode !== 'one';
       const loopButton = document.getElementById('fp-loop');
@@ -2129,6 +2392,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       const label = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
       loopButton.title = label;
       loopButton.setAttribute('aria-label', label);
+      if (changed) showPlaybackToast(label);
       saveMeta();
     }
   };
@@ -2138,6 +2402,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('fp-shuffle').onclick = (e) => {
     state.shuffle = !state.shuffle;
     e.currentTarget.classList.toggle('active', state.shuffle);
+    showPlaybackToast(`Nasumično ${state.shuffle ? 'uključeno' : 'isključeno'}`);
     syncNativePlaybackOptions();
     const song = state.currentQueue[state.currentIndex];
     if (song) updateMediaSession(song);
@@ -2151,6 +2416,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     const loopLabel = state.loopMode === 'one' ? 'Ponavljanje trenutne pjesme' : state.loopMode === 'all' ? 'Ponavljanje svih pjesama' : 'Ponavljanje isključeno';
     e.currentTarget.title = loopLabel;
     e.currentTarget.setAttribute('aria-label', loopLabel);
+    showPlaybackToast(loopLabel);
     syncNativePlaybackOptions();
     const song = state.currentQueue[state.currentIndex];
     if (song) updateMediaSession(song);
@@ -2160,13 +2426,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('open-full-player').onclick = () => showFullPlayer();
   document.getElementById('close-full-player').onclick = () => hideFullPlayer();
   window.addEventListener('popstate', (event) => {
-    const player = document.getElementById('full-player');
-    if (event.state?.sithWaveView === 'player') {
-      showFullPlayer(false);
-    } else if (!player.classList.contains('hidden')) {
-      hideFullPlayer(true);
-      showAllSongs();
-    }
+    if (!restoreAppHistoryState(event.state)) activeAppHistoryState = null;
   });
 
   let playlistEditorId = null;
@@ -2217,7 +2477,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     playlistSongSearch.value = '';
     updatePlaylistCoverPreview();
     renderPlaylistSongOptions();
-    document.getElementById('modal-playlist-editor').classList.remove('hidden');
+    showModal('modal-playlist-editor');
   };
   const compressPlaylistCover = (file) => new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/') && !/\.(avif|bmp|gif|heic|jpe?g|png|webp)$/i.test(file.name)) {
@@ -2273,19 +2533,27 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (!pl.songIds.includes(song.id)) pl.songIds.push(song.id);
         saveMeta();
         renderList();
-        document.getElementById('modal-playlist').classList.add('hidden');
+        hideModal('modal-playlist');
       };
     });
-    document.getElementById('modal-playlist').classList.remove('hidden');
+    showModal('modal-playlist');
   };
   document.getElementById('fp-add-to-pl').onclick = openPlModal;
-  document.getElementById('close-pl-modal').onclick = () => document.getElementById('modal-playlist').classList.add('hidden');
+  document.getElementById('close-pl-modal').onclick = () => hideModal('modal-playlist');
   document.getElementById('quick-pl-open-editor').onclick = () => {
     const song = state.currentQueue[state.currentIndex];
-    document.getElementById('modal-playlist').classList.add('hidden');
-    openPlaylistEditor(null, song ? [song.id] : []);
+    playlistEditorId = null;
+    playlistCoverData = '';
+    playlistSongSelection = new Set(song ? [song.id] : []);
+    document.getElementById('playlist-editor-title').textContent = 'Nova playlista';
+    playlistNameInput.setCustomValidity('');
+    playlistNameInput.value = '';
+    playlistSongSearch.value = '';
+    updatePlaylistCoverPreview();
+    renderPlaylistSongOptions();
+    replaceTopModal('modal-playlist', 'modal-playlist-editor');
   };
-  document.getElementById('cancel-playlist-editor').onclick = () => document.getElementById('modal-playlist-editor').classList.add('hidden');
+  document.getElementById('cancel-playlist-editor').onclick = () => hideModal('modal-playlist-editor');
   playlistNameInput.oninput = () => playlistNameInput.setCustomValidity('');
   document.getElementById('playlist-song-search').oninput = renderPlaylistSongOptions;
   document.getElementById('playlist-cover-file').onchange = async (event) => {
@@ -2324,7 +2592,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       profileId: existing?.profileId || 'default'
     };
     saveMeta();
-    document.getElementById('modal-playlist-editor').classList.add('hidden');
+    hideModal('modal-playlist-editor');
     renderAll();
   };
   document.getElementById('quick-pl-create').onclick = () => {
@@ -2335,14 +2603,14 @@ window.addEventListener('DOMContentLoaded', async () => {
     state.playlists[id] = { id, name, songIds: song ? [song.id] : [], profileId: 'default' };
     saveMeta();
     document.getElementById('quick-pl-name').value = '';
-    document.getElementById('modal-playlist').classList.add('hidden');
+    hideModal('modal-playlist');
     renderList();
   };
   document.getElementById('btn-new-playlist').onclick = () => openPlaylistEditor();
   document.getElementById('btn-edit-playlist').onclick = () => openPlaylistEditor(state.selectedGroup);
 
-  document.getElementById('btn-eq').onclick = () => document.getElementById('modal-eq').classList.remove('hidden');
-  document.getElementById('close-eq').onclick = () => document.getElementById('modal-eq').classList.add('hidden');
+  document.getElementById('btn-eq').onclick = () => showModal('modal-eq');
+  document.getElementById('close-eq').onclick = () => hideModal('modal-eq');
   document.getElementById('speed-slider').oninput = (e) => {
     const speed = Number(e.target.value);
     if (window.SithWaveNative) {
