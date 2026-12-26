@@ -1068,6 +1068,38 @@ function getSongRating(songId) {
   return prof.ratings[songId] || 3;
 }
 
+function createWeightedShuffleOrder(queue, startIndex) {
+  const order = [startIndex];
+  const remaining = new Set(queue.map((_, index) => index).filter((index) => index !== startIndex));
+  let recentIds = [...state.history.slice(-2), queue[startIndex].id];
+  const profileId = getActiveProfileId();
+
+  while (remaining.size) {
+    let candidates = [...remaining].filter((index) => !recentIds.includes(queue[index].id));
+    if (!candidates.length) candidates = [...remaining];
+    let totalWeight = 0;
+    const weighted = candidates.map((index) => {
+      const rating = profileId === 'off' ? 3 : getSongRating(queue[index].id);
+      const weight = WEIGHTS[rating] || 6;
+      totalWeight += weight;
+      return { index, weight };
+    });
+    let roll = Math.random() * totalWeight;
+    let selectedIndex = weighted[weighted.length - 1].index;
+    for (const candidate of weighted) {
+      roll -= candidate.weight;
+      if (roll <= 0) {
+        selectedIndex = candidate.index;
+        break;
+      }
+    }
+    order.push(selectedIndex);
+    remaining.delete(selectedIndex);
+    recentIds = [...recentIds.slice(-2), queue[selectedIndex].id];
+  }
+  return order;
+}
+
 function pickNextWeightedIndex() {
   const q = state.currentQueue;
   if (!q.length) return -1;
@@ -1077,38 +1109,6 @@ function pickNextWeightedIndex() {
   const recentBlock = new Set(state.history.slice(-2));
   if (state.currentIndex >= 0 && q[state.currentIndex]) {
     recentBlock.add(q[state.currentIndex].id);
-  }
-
-  function createWeightedShuffleOrder(queue, startIndex) {
-    const order = [startIndex];
-    const remaining = new Set(queue.map((_, index) => index).filter((index) => index !== startIndex));
-    let recentIds = [...state.history.slice(-2), queue[startIndex].id];
-    const profileId = getActiveProfileId();
-
-    while (remaining.size) {
-      let candidates = [...remaining].filter((index) => !recentIds.includes(queue[index].id));
-      if (!candidates.length) candidates = [...remaining];
-      let totalWeight = 0;
-      const weighted = candidates.map((index) => {
-        const rating = profileId === 'off' ? 3 : getSongRating(queue[index].id);
-        const weight = WEIGHTS[rating] || 6;
-        totalWeight += weight;
-        return { index, weight };
-      });
-      let roll = Math.random() * totalWeight;
-      let selectedIndex = weighted[weighted.length - 1].index;
-      for (const candidate of weighted) {
-        roll -= candidate.weight;
-        if (roll <= 0) {
-          selectedIndex = candidate.index;
-          break;
-        }
-      }
-      order.push(selectedIndex);
-      remaining.delete(selectedIndex);
-      recentIds = [...recentIds.slice(-2), queue[selectedIndex].id];
-    }
-    return order;
   }
 
   let candidates = q.map((song, idx) => ({ song, idx })).filter((item) => !recentBlock.has(item.song.id));
@@ -1364,9 +1364,10 @@ function populateProfileSelectors() {
 
 function updateStarHighlights() {
   const song = state.currentQueue[state.currentIndex];
-  const val = song ? getSongRating(song.id) : 3;
+  const profileId = getActiveProfileId();
+  const val = song && profileId !== 'off' ? getSongRating(song.id) : null;
   document.querySelectorAll('.star-btn').forEach((btn) => {
-    btn.classList.toggle('active', Number(btn.dataset.val) === val);
+    btn.classList.toggle('active', val !== null && Number(btn.dataset.val) === val);
   });
 }
 
