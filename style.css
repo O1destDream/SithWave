@@ -2833,3 +2833,24 @@ select {
     min-height: 94px !important;
   }
 }
+
+/* ===== ZAVRŠNO UREĐIVANJE ZA XIAOMI (GORNJI RAZMAK I MINI PLAYER) ===== */
+#app {
+  padding-top: 38px !important;
+}
+
+.full-player {
+  padding-top: 42px !important;
+}
+
+.mini-player {
+  z-index: 45 !important;
+  pointer-events: auto !important;
+}
+
+.mini-content,
+.mini-btns,
+.mini-btns button {
+  pointer-events: auto !important;
+  cursor: pointer !important;
+}

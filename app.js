@@ -1209,13 +1209,41 @@ window.onNativeFolderError = (message) => {
   renderAll();
   alert(`Učitavanje glazbene mape nije uspjelo: ${message}`);
 };
+const viewHistoryStack = [];
+
+function pushViewStep() {
+  viewHistoryStack.push({
+    tab: state.tab,
+    selectedGroup: state.selectedGroup,
+    scrollTop: document.getElementById('main-view')?.scrollTop || 0
+  });
+  if (viewHistoryStack.length > 30) viewHistoryStack.shift();
+}
+
+function goBackOneStep() {
+  if (!viewHistoryStack.length) return false;
+  const prev = viewHistoryStack.pop();
+  state.tab = prev.tab;
+  state.selectedGroup = prev.selectedGroup;
+  applySortPreferenceForView();
+  clearSearch();
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.tab === state.tab);
+  });
+  renderAll();
+  requestAnimationFrame(() => {
+    const mv = document.getElementById('main-view');
+    if (mv) mv.scrollTop = prev.scrollTop || 0;
+  });
+  return true;
+}
+
 window.onSithWaveBack = () => {
   const player = document.getElementById('full-player');
   const visibleModal = [...document.querySelectorAll('.modal')].reverse()
     .find((modal) => !modal.classList.contains('hidden'));
   if (visibleModal) {
-    if (Array.isArray(history.state?.modals) && history.state.modals.length) history.back();
-    else hideModal(visibleModal.id);
+    hideModal(visibleModal.id);
     return true;
   }
   if (document.getElementById('navigation-drawer')?.classList.contains('open')) {
@@ -1226,12 +1254,9 @@ window.onSithWaveBack = () => {
     hideFullPlayer();
     return true;
   }
-  if (history.state?.sithWaveView === 'player' || (history.state?.navDepth || 0) > 0) {
-    history.back();
-    return true;
-  }
-  return false;
+  return goBackOneStep();
 };
+
 
 // ===== AUDIO ENGINE, EQUALIZER I BRZINA =====
 const audio = new Audio();
@@ -2476,23 +2501,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
   });
   document.getElementById('collection-back').onclick = () => {
-    if (state.tab === 'playlists' && state.selectedGroup) {
-      state.selectedGroup = null;
-      clearSearch();
-      document.getElementById('main-view').scrollTop = 0;
-      renderAll();
-      return;
+    if (!goBackOneStep()) {
+      activateTab(document.querySelector('#category-tabs .tab[data-tab="all"]'), false);
     }
-    state.tab = 'all';
-    state.selectedGroup = null;
-    applySortPreferenceForView();
-    clearSearch();
-    document.querySelectorAll('.tab').forEach((t) => {
-      t.classList.toggle('active', t.dataset.tab === 'all');
-    });
-    document.getElementById('main-view').scrollTop = 0;
-    renderAll();
   };
+
 
   document.getElementById('back-group-btn').onclick = () => {
     if (history.state?.navDepth > 0) history.back();
