@@ -2836,7 +2836,7 @@ select {
 
 /* ===== ZAVRŠNO UREĐIVANJE ZA XIAOMI (GORNJI RAZMAK I MINI PLAYER) ===== */
 #app {
-  padding-top: 30px !important;
+  padding-top: 18px !important;
 }
 
 .full-player {
@@ -2865,4 +2865,55 @@ select {
 
 .full-player {
   padding-top: 42px !important;
+}
+
+/* ===== RAVNOMJERAN RASPORED 4 KARTICE I ZALIJEPLJENI ZAGLAVLJE KOD SKROLANJA ===== */
+.filter-tabs {
+  display: grid !important;
+  grid-template-columns: repeat(4, 1fr) !important;
+  gap: 0 !important;
+  padding: 2px 12px 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  background: var(--bg) !important;
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 15 !important;
+}
+
+.filter-tabs .tab {
+  width: 100% !important;
+  min-height: 42px !important;
+  border: 0 !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  justify-content: center !important;
+  padding: 0 4px !important;
+}
+
+.filter-tabs .tab span {
+  font-size: 0.86rem !important;
+  font-weight: 600 !important;
+}
+
+.filter-tabs .tab.active {
+  background: transparent !important;
+  color: var(--text) !important;
+  border-bottom-color: var(--accent) !important;
+}
+
+.home-action-bar.toolbar {
+  position: sticky !important;
+  top: 43px !important;
+  z-index: 14 !important;
+  background: rgba(9, 12, 18, 0.94) !important;
+  backdrop-filter: blur(12px) !important;
+  padding-top: 10px !important;
+  padding-bottom: 10px !important;
+  border-bottom: 1px solid var(--line) !important;
+}
+
+/* Sakrivanje 3 šarene kartice kad se lista prema dolje */
+#main-view.is-scrolled .quick-actions {
+  display: none !important;
 }

@@ -1488,7 +1488,7 @@ async function playSongAt(index, pushHistory = true) {
     updatePlayerUI(song);
     updateMediaSession(song);
     buildWaveform(song.file);
-    renderList();
+    highlightActiveSongRow();
     if (skippedCount) showPlaybackToast(`Preskočeno: ${formatSongCount(skippedCount)} bez Android pristupa`);
     return;
   }
@@ -1525,7 +1525,7 @@ async function playSongAt(index, pushHistory = true) {
   saveMeta();
 
   buildWaveform(song.file);
-  renderList();
+  highlightActiveSongRow();
   if (playCountSaveError) document.getElementById('context-subtitle').textContent = 'Broj slušanja nije spremljen';
 }
 
@@ -1842,6 +1842,11 @@ function restoreAppHistoryState(entry) {
   activeAppHistoryState = entry;
   const view = entry.view;
   const mainView = document.getElementById('main-view');
+  mainView.addEventListener('scroll', () => {
+    if (['favorites', 'playlists', 'recent'].includes(state.tab)) return;
+    mainView.classList.toggle('is-scrolled', mainView.scrollTop > 24);
+  }, { passive: true });
+
   const needsViewRestore = !view ||
     view.tab !== state.tab ||
     view.selectedGroup !== state.selectedGroup ||
@@ -2092,6 +2097,12 @@ function renderEmptyState(container, title, description, showImport = false) {
     </div>`;
   const importButton = document.getElementById('empty-add-library');
   if (importButton) importButton.onclick = selectMusicFolder;
+}
+function highlightActiveSongRow() {
+  const activeId = state.currentQueue[state.currentIndex]?.id;
+  document.querySelectorAll('#list-container .song-item[data-song-id]').forEach((row) => {
+    row.classList.toggle('playing', row.dataset.songId === activeId);
+  });
 }
 
 function renderList() {
@@ -3006,8 +3017,9 @@ window.addEventListener('DOMContentLoaded', async () => {
           updatePlayerUI(song);
           buildWaveform(song.file);
           updateMediaSession(song);
-          renderList();
+          highlightActiveSongRow();
         }
+
         if (Number.isInteger(payload.playCount) && payload.playCount > (song.playCount || 0)) {
           song.playCount = payload.playCount;
           saveSongFiles([song]).catch((error) => console.error(`Broj slušanja pjesme "${song.title}" nije spremljen.`, error));
