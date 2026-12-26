@@ -42,6 +42,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -402,7 +403,11 @@ public class PlaybackService extends Service {
             } catch (RuntimeException error) {
                 android.util.Log.w("SithWave", "Could not read embedded album artwork.", error);
             } finally {
-                retriever.release();
+                try {
+                    retriever.release();
+                } catch (IOException error) {
+                    android.util.Log.w("SithWave", "Could not release the album artwork metadata retriever.", error);
+                }
             }
             Bitmap result = bitmap;
             handler.post(() -> {
