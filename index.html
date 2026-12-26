@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#090c12" />
     <title>SithWave</title>
     <link rel="manifest" href="manifest.json" />
@@ -151,6 +151,14 @@
                     </button>
                 </section>
 
+                <header id="collection-header" class="collection-header" hidden>
+                    <button id="collection-back" class="collection-back" type="button" aria-label="Natrag na sve pjesme">←</button>
+                    <div class="collection-heading">
+                        <h1 id="collection-title">Favoriti</h1>
+                        <span id="collection-count" aria-live="polite"></span>
+                    </div>
+                </header>
+
                 <section class="context-bar" id="context-bar">
                     <div class="context-info">
                         <button id="back-group-btn" class="icon-btn-sm back-button" title="Natrag" aria-label="Natrag" hidden>
@@ -189,8 +197,8 @@
                         <svg class="icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg>
                     </button>
                 </div>
-                <label id="sort-label" class="sort-label" for="sort-select">Sortiraj po</label>
-                <select id="sort-select" aria-label="Sortiraj po"></select>
+                <span id="sort-label" class="sort-label">Sortiraj po</span>
+                <div id="sort-options-list" class="sort-options-list" role="radiogroup" aria-label="Sortiraj po"></div>
                 <button id="sort-dir-btn" class="secondary-btn sort-direction-button" type="button">↑ Uzlazno</button>
             </div>
         </div>

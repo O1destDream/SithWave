@@ -2055,6 +2055,7 @@ select {
   gap: clamp(12px, 3vw, 28px);
   min-height: 78px;
   padding: 10px clamp(14px, 3vw, 34px);
+  padding-top: env(safe-area-inset-top, 36px);
 }
 
 .brand-lockup {
@@ -2286,6 +2287,107 @@ select {
   background: rgba(12, 16, 23, 0.52);
 }
 
+.collection-header {
+  display: flex;
+  min-height: 76px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 15px;
+  padding: 9px clamp(14px, 3vw, 34px);
+  border-bottom: 1px solid var(--line);
+  background: rgba(12, 16, 23, 0.5);
+}
+
+.collection-back {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 1.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.collection-back:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.collection-heading {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.collection-heading h1 {
+  overflow: hidden;
+  font-size: clamp(1.35rem, 4vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-heading span {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.separate-screen .top-bar,
+.separate-screen .quick-actions,
+.separate-screen .filter-tabs,
+.separate-screen .home-action-bar {
+  display: none !important;
+}
+
+.separate-screen #context-bar .context-info {
+  display: none;
+}
+
+.separate-screen #context-bar {
+  min-height: 0;
+  justify-content: flex-start;
+  padding: 8px clamp(14px, 3vw, 34px);
+  border-top: 0;
+  background: transparent;
+}
+
+.separate-screen #context-bar .context-controls {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.list-view-cards:not(.grouped-directory) .song-item,
+.list-view-compact:not(.grouped-directory) .song-item {
+  min-height: 68px;
+  gap: 13px;
+  margin: 0;
+  padding: 8px 5px;
+  border: 0;
+  border-bottom: 1px solid rgba(182, 199, 222, 0.09);
+  border-radius: 0;
+  background: transparent;
+  transition: background 130ms ease;
+}
+
+.list-view-cards:not(.grouped-directory) .song-item:hover,
+.list-view-compact:not(.grouped-directory) .song-item:hover {
+  border-color: rgba(182, 199, 222, 0.09);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.list-view-cards:not(.grouped-directory) .song-item.playing,
+.list-view-compact:not(.grouped-directory) .song-item.playing {
+  border-color: rgba(182, 199, 222, 0.09);
+  background: rgba(136, 190, 190, 0.06);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
 .context-heading .eyebrow {
   margin-bottom: 3px;
   font-size: 0.57rem;
@@ -2450,10 +2552,47 @@ select {
   margin-bottom: -10px;
 }
 
-.sort-sheet-card #sort-select {
-  width: 100%;
-  max-width: none;
+.sort-options-list {
+  display: flex;
+  max-height: min(48dvh, 390px);
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+
+.sort-option {
+  display: flex;
   min-height: 48px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 5px;
+  border: 0;
+  border-bottom: 1px solid rgba(182, 199, 222, 0.07);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sort-option[aria-checked="true"] {
+  color: #b2e4dc;
+}
+
+.sort-option-check {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  color: #9de0cb;
+  opacity: 0;
+}
+
+.sort-option[aria-checked="true"] .sort-option-check {
+  opacity: 1;
 }
 
 .sort-direction-button {
@@ -2566,6 +2705,7 @@ select {
     min-height: 68px;
     gap: 9px;
     padding: 8px 12px;
+    padding-top: env(safe-area-inset-top, 36px);
   }
 
   .brand-logo {
@@ -2599,6 +2739,17 @@ select {
   .context-bar {
     min-height: 61px;
     padding: 8px 13px;
+  }
+
+  .collection-header {
+    min-height: 68px;
+    gap: 12px;
+  }
+
+  .collection-back {
+    width: 43px;
+    height: 43px;
+    font-size: 1.65rem;
   }
 
   .context-heading .eyebrow {

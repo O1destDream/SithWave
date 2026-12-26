@@ -362,7 +362,7 @@ function createLibraryBackup() {
 function validateBackupText(text) {
   const backup = JSON.parse(text);
   if (!backup || backup.format !== 'sithwave-library-backup' || backup.version !== 1 ||
-      !Array.isArray(backup.songs) || !backup.meta || typeof backup.meta !== 'object') {
+    !Array.isArray(backup.songs) || !backup.meta || typeof backup.meta !== 'object') {
     throw new Error('Datoteka nije valjana SithWave sigurnosna kopija.');
   }
   if (backup.songs.length > 20000) throw new Error('Sigurnosna kopija sadrži previše zapisa.');
@@ -857,9 +857,9 @@ async function parseId3Metadata(file, meta) {
     if (!/^[A-Z0-9]{4}$/.test(frameId)) break;
     const frameSize = version === 4
       ? ((view.getUint8(offset + 4) & 0x7f) << 21) |
-        ((view.getUint8(offset + 5) & 0x7f) << 14) |
-        ((view.getUint8(offset + 6) & 0x7f) << 7) |
-        (view.getUint8(offset + 7) & 0x7f)
+      ((view.getUint8(offset + 5) & 0x7f) << 14) |
+      ((view.getUint8(offset + 6) & 0x7f) << 7) |
+      (view.getUint8(offset + 7) & 0x7f)
       : view.getUint32(offset + 4);
     const frameStart = offset + 10;
     const frameEnd = frameStart + frameSize;
@@ -1921,6 +1921,45 @@ function initializeAlphabetIndex(container, alphabetIndex, letters) {
   alphabetIndex.hidden = false;
 }
 
+let listRenderVersion = 0;
+let renderedSongQueue = [];
+
+function appendListRowsInFrames(container, rowCount, renderRow, version, onComplete) {
+  let cursor = 0;
+  const appendBatch = () => {
+    if (version !== listRenderVersion) return;
+    const end = Math.min(cursor + 48, rowCount);
+    const rows = [];
+    while (cursor < end) rows.push(renderRow(cursor++));
+    if (rows.length) container.insertAdjacentHTML('beforeend', rows.join(''));
+    if (cursor < rowCount) requestAnimationFrame(appendBatch);
+    else if (onComplete) onComplete();
+  };
+  if (rowCount) requestAnimationFrame(appendBatch);
+  else if (onComplete) onComplete();
+}
+
+function updateCollectionHeader(countText) {
+  const title = document.getElementById('collection-title');
+  const count = document.getElementById('collection-count');
+  const backButton = document.getElementById('collection-back');
+  if (!title || !count || !backButton) return;
+  if (state.tab === 'favorites') title.textContent = 'Favoriti';
+  else if (state.tab === 'recent') title.textContent = 'Nedavno';
+  else if (state.tab === 'playlists') {
+    title.textContent = state.selectedGroup
+      ? state.playlists[state.selectedGroup]?.name || 'Playliste'
+      : 'Playliste';
+  }
+  count.textContent = countText;
+  backButton.setAttribute(
+    'aria-label',
+    state.tab === 'playlists' && state.selectedGroup
+      ? 'Natrag na popis playlista'
+      : 'Natrag na sve pjesme'
+  );
+}
+
 function representativeCover(songs) {
   let selected = null;
   for (const song of songs) {
@@ -1997,6 +2036,8 @@ function renderEmptyState(container, title, description, showImport = false) {
 function renderList() {
   const container = document.getElementById('list-container');
   const alphabetIndex = document.getElementById('alphabet-index');
+  const contextBar = document.getElementById('context-bar');
+  const collectionHeader = document.getElementById('collection-header');
   const backBtn = document.getElementById('back-group-btn');
   const newPlBtn = document.getElementById('btn-new-playlist');
   const importPlBtn = document.getElementById('btn-import-playlist');
@@ -2008,9 +2049,16 @@ function renderList() {
   const subEl = document.getElementById('context-subtitle');
   const contextProfileSelect = document.getElementById('context-profile-select');
 
+  const renderVersion = ++listRenderVersion;
+  const usesSeparateScreen = ['favorites', 'playlists', 'recent'].includes(state.tab);
+  renderedSongQueue = [];
+  document.body.classList.toggle('separate-screen', usesSeparateScreen);
+  collectionHeader.hidden = !usesSeparateScreen;
+  contextBar.hidden = state.tab === 'favorites' || state.tab === 'recent';
   alphabetIndex.hidden = true;
   alphabetIndex.innerHTML = '';
   container.classList.remove('has-alphabet-index');
+  container.innerHTML = '';
   const isGroupRoot = ['playlists', 'artists', 'albums', 'genres'].includes(state.tab) && !state.selectedGroup;
   contextProfileSelect.hidden = state.tab === 'playlists' && !state.selectedGroup;
   backBtn.hidden = !state.selectedGroup;
@@ -2074,24 +2122,7 @@ function renderList() {
       return state.sortAsc ? result : -result;
     });
     subEl.textContent = `${entries.length} ${rowCountLabel}`;
-
-    const letters = [];
-    const rows = [];
-    let currentLetter = null;
-    entries.forEach((entry) => {
-      if (alphabeticallySorted) {
-        const letter = firstLetter(entry.name);
-        if (letter !== currentLetter) {
-          currentLetter = letter;
-          const targetIndex = letters.length;
-          letters.push(letter);
-          rows.push(`<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`);
-        }
-      }
-      rows.push(`<div class="song-item" data-group="${escapeHtml(entry.id)}"> <img src="${escapeHtml(entry.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(entry.name)}</div> <div class="song-sub">${formatSongCount(entry.count)}</div> </div> </div>`);
-    });
-
-    container.innerHTML = rows.join('');
+    updateCollectionHeader(subEl.textContent);
 
     if (!entries.length) {
       renderEmptyState(
@@ -2102,20 +2133,26 @@ function renderList() {
           : state.songs.length ? 'Kad napraviš playlistu, pojavit će se ovdje.' : 'Odaberi mapu s glazbom. Pjesme će ostati spremljene i za offline slušanje.',
         !state.songs.length
       );
-    } else if (alphabeticallySorted) {
-      initializeAlphabetIndex(container, alphabetIndex, letters);
+      return;
     }
 
-    container.querySelectorAll('[data-group]').forEach((el) => {
-      el.onclick = () => {
-        const previousView = captureLibraryView();
-        clearSearch();
-        state.selectedGroup = el.dataset.group;
-        applySortPreferenceForView();
-        document.getElementById('main-view').scrollTop = 0;
-        renderAll();
-        pushLibraryHistory(previousView);
-      };
+    const letters = [];
+    let currentLetter = null;
+    appendListRowsInFrames(container, entries.length, (index) => {
+      const entry = entries[index];
+      let heading = '';
+      if (alphabeticallySorted) {
+        const letter = firstLetter(entry.name);
+        if (letter !== currentLetter) {
+          currentLetter = letter;
+          const targetIndex = letters.length;
+          letters.push(letter);
+          heading = `<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`;
+        }
+      }
+      return `${heading}<div class="song-item" data-group="${escapeHtml(entry.id)}"><img src="${escapeHtml(entry.cover)}" alt="" loading="lazy" /><div class="song-meta"><div class="song-title">${escapeHtml(entry.name)}</div><div class="song-sub">${formatSongCount(entry.count)}</div></div></div>`;
+    }, renderVersion, () => {
+      if (alphabeticallySorted) initializeAlphabetIndex(container, alphabetIndex, letters);
     });
     return;
   }
@@ -2131,6 +2168,8 @@ function renderList() {
     ? (state.tab === 'playlists' ? state.playlists[state.selectedGroup]?.name : state.selectedGroup)
     : document.querySelector(`.tab[data-tab="${state.tab}"] span`).textContent;
   subEl.textContent = formatSongCount(songs.length);
+  updateCollectionHeader(subEl.textContent);
+  renderedSongQueue = songs;
 
   if (!songs.length) {
     const hasLibrary = state.songs.length > 0;
@@ -2152,10 +2191,11 @@ function renderList() {
     return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-song-id="${escapeHtml(s.id)}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${badge} </div>`;
   };
   const alphabeticalField = ['title', 'artist', 'album', 'genre'].includes(state.sortBy) ? state.sortBy : null;
-  const rows = [];
   const letters = [];
   let currentLetter = null;
-  songs.forEach((song) => {
+  appendListRowsInFrames(container, songs.length, (index) => {
+    const song = songs[index];
+    let heading = '';
     if (alphabeticalField) {
       const label = song[alphabeticalField] || (alphabeticalField === 'genre' ? 'Bez žanra' : 'Unknown');
       const letter = firstLetter(label);
@@ -2163,25 +2203,11 @@ function renderList() {
         currentLetter = letter;
         const targetIndex = letters.length;
         letters.push(letter);
-        rows.push(`<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`);
+        heading = `<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`;
       }
     }
-    rows.push(songItemMarkup(song));
-  });
-  container.innerHTML = rows.join('');
-  initializeAlphabetIndex(container, alphabetIndex, letters);
-
-  container.querySelectorAll('[data-song-id]').forEach((el) => {
-    el.onclick = () => {
-      const songIndex = songs.findIndex((song) => song.id === el.dataset.songId);
-      if (songIndex < 0) return;
-      clearSearch();
-      replaceCurrentHistoryView();
-      state.currentQueue = songs;
-      state.history = [];
-      playSongAt(songIndex, false);
-    };
-  });
+    return `${heading}${songItemMarkup(song)}`;
+  }, renderVersion, () => initializeAlphabetIndex(container, alphabetIndex, letters));
 }
 function renderAll() {
   if (state.tab === 'playlists' && state.selectedGroup && !state.playlists[state.selectedGroup]) {
@@ -2196,21 +2222,21 @@ function updateSortControls() {
   const context = getSortContextKey();
   const fields = SORT_CONTEXT_FIELDS[context] || SORT_CONTEXT_FIELDS.all;
   const label = document.getElementById('sort-label');
-  const select = document.getElementById('sort-select');
+  const optionsList = document.getElementById('sort-options-list');
   const direction = document.getElementById('sort-dir-btn');
   const sortOpen = document.getElementById('sort-open-btn');
   const viewMode = document.getElementById('view-mode-btn');
-  if (!label || !select || !direction || !sortOpen || !viewMode) return;
+  if (!label || !optionsList || !direction || !sortOpen || !viewMode) return;
   const hideViewMode = ['playlists', 'artists', 'albums', 'genres'].includes(state.tab) && !state.selectedGroup;
   viewMode.hidden = hideViewMode;
   sortOpen.hidden = fields.length === 0;
 
-  label.textContent = fields.length === 1
-    ? SORT_FIELDS[fields[0]]
-    : fields.length > 1 ? 'Sortiraj' : 'Nedavno slušano';
-  select.innerHTML = fields.map((field) => `<option value="${field}">${SORT_FIELDS[field]}</option>`).join('');
-  select.hidden = fields.length < 2;
-  if (fields.length > 1) select.value = state.sortBy;
+  label.textContent = fields.length ? 'Sortiraj po' : 'Nedavno slušano';
+  optionsList.innerHTML = fields.map((field) => `
+    <button class="sort-option" type="button" role="radio" aria-checked="${field === state.sortBy}" data-sort-field="${field}">
+      <span>${SORT_FIELDS[field]}</span>
+      <svg class="icon sort-option-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+    </button>`).join('');
   direction.hidden = fields.length === 0;
   direction.textContent = `${state.sortAsc ? '↑' : '↓'} ${state.sortAsc ? 'Uzlazno' : 'Silazno'}`;
   const directionLabel = state.sortAsc ? 'uzlazno' : 'silazno';
@@ -2263,6 +2289,31 @@ function escapeXml(value) {
 
 // ===== POVEZIVANJE DOGAĐAJA (EVENTS) =====
 window.addEventListener('DOMContentLoaded', async () => {
+  const listContainer = document.getElementById('list-container');
+  listContainer.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const groupElement = event.target.closest('[data-group]');
+    if (groupElement && listContainer.contains(groupElement)) {
+      const previousView = captureLibraryView();
+      clearSearch();
+      state.selectedGroup = groupElement.dataset.group;
+      applySortPreferenceForView();
+      document.getElementById('main-view').scrollTop = 0;
+      renderAll();
+      pushLibraryHistory(previousView);
+      return;
+    }
+    const songElement = event.target.closest('[data-song-id]');
+    if (!songElement || !listContainer.contains(songElement)) return;
+    const queue = renderedSongQueue;
+    const songIndex = queue.findIndex((song) => song.id === songElement.dataset.songId);
+    if (songIndex < 0) return;
+    clearSearch();
+    replaceCurrentHistoryView();
+    state.currentQueue = queue;
+    state.history = [];
+    playSongAt(songIndex, false);
+  });
   if (!window.SithWaveNative && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
   await openDB();
   const migratedLegacySort = await loadMeta();
@@ -2424,6 +2475,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       activateTab(tab, false);
     };
   });
+  document.getElementById('collection-back').onclick = () => {
+    if (state.tab === 'playlists' && state.selectedGroup) {
+      document.getElementById('back-group-btn').click();
+      return;
+    }
+    activateTab(document.querySelector('#category-tabs .tab[data-tab="all"]'), false);
+  };
 
   document.getElementById('back-group-btn').onclick = () => {
     if (history.state?.navDepth > 0) history.back();
@@ -2492,8 +2550,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   let suppressClickUntil = 0;
   mainView.addEventListener('pointerdown', (event) => {
     if (event.isPrimary === false ||
-        (event.pointerType === 'mouse' && event.button !== 0) ||
-        event.target.closest('button, input, select, textarea, a, canvas, .alphabet-index, [data-no-swipe]')) {
+      (event.pointerType === 'mouse' && event.button !== 0) ||
+      event.target.closest('button, input, select, textarea, a, canvas, .alphabet-index, [data-no-swipe]')) {
       swipeStart = null;
       return;
     }
@@ -2552,6 +2610,21 @@ window.addEventListener('DOMContentLoaded', async () => {
     renderList();
   };
   document.getElementById('sort-open-btn').onclick = () => showModal('modal-sort');
+  document.getElementById('sort-options-list').addEventListener('click', (event) => {
+    const option = event.target.closest('[data-sort-field]');
+    if (!option) return;
+    const field = option.dataset.sortField;
+    const fields = SORT_CONTEXT_FIELDS[getSortContextKey()] || [];
+    if (!fields.includes(field)) return;
+    state.sortBy = field;
+    state.sortAsc = !['added', 'plays'].includes(state.sortBy);
+    saveCurrentSortPreference();
+    updateSortControls();
+    saveMeta();
+    renderList();
+    hideModal('modal-sort');
+  });
+
   document.getElementById('sort-dir-btn').onclick = () => {
     if (!(SORT_CONTEXT_FIELDS[getSortContextKey()] || []).length) return;
     state.sortAsc = !state.sortAsc;
