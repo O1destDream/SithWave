@@ -488,6 +488,11 @@ public class PlaybackService extends Service {
             loopLabel(),
             loopMode.equals("one") ? R.drawable.ic_repeat_one : R.drawable.ic_repeat
         ).build());
+        builder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+            "stop",
+            "Zatvori player",
+            R.drawable.ic_close
+        ).build());
         mediaSession.setPlaybackState(builder.build());
     }
 
@@ -584,7 +589,7 @@ public class PlaybackService extends Service {
                 break;
             case "stop":
                 stopPlayback();
-                break;
+                return;
             case "previous":
                 skipPrevious();
                 break;

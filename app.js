@@ -5,6 +5,86 @@ const PLAYER_ICONS = {
   heart: '<path d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/>',
   heartFilled: '<path fill="currentColor" stroke="none" d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.6 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z"/>'
 };
+const SORT_FIELDS = {
+  title: 'Ime',
+  artist: 'Izvođač',
+  album: 'Album',
+  rating: 'Ocjena',
+  plays: 'Broj slušanja',
+  added: 'Datum dodavanja',
+  genre: 'Žanr',
+  year: 'Godina'
+};
+const SORT_CONTEXT_FIELDS = {
+  all: ['title', 'artist', 'album', 'rating', 'plays', 'added', 'genre', 'year'],
+  favorites: ['title', 'added'],
+  recent: [],
+  'most-played': ['plays'],
+  'playlists-root': ['title', 'added'],
+  'playlists-songs': ['title', 'added'],
+  'artists-root': ['artist'],
+  'artists-songs': ['title', 'added'],
+  'albums-root': ['album'],
+  'albums-songs': ['title', 'added'],
+  'genres-root': ['genre'],
+  'genres-songs': ['title', 'added']
+};
+
+function createDefaultSortPreferences() {
+  const preferences = {};
+  Object.entries(SORT_CONTEXT_FIELDS).forEach(([context, fields]) => {
+    const by = context === 'most-played' ? 'plays' : fields[0] || 'added';
+    preferences[context] = { by, asc: !['plays', 'added'].includes(by) };
+  });
+  return preferences;
+}
+
+function normalizeSortPreferences(value) {
+  const preferences = createDefaultSortPreferences();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return preferences;
+  Object.entries(SORT_CONTEXT_FIELDS).forEach(([context, fields]) => {
+    const saved = value[context];
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !fields.length) return;
+    if (fields.includes(saved.by)) preferences[context].by = saved.by;
+    if (typeof saved.asc === 'boolean') preferences[context].asc = saved.asc;
+  });
+  return preferences;
+}
+
+function getSortContextKey() {
+  if (['playlists', 'artists', 'albums', 'genres'].includes(state.tab)) {
+    return `${state.tab}-${state.selectedGroup ? 'songs' : 'root'}`;
+  }
+  return state.tab;
+}
+
+function getPlaylistCreatedAt(playlist) {
+  if (Number.isFinite(playlist.createdAt)) return playlist.createdAt;
+  const match = String(playlist.id || '').match(/^pl_(\d+)/);
+  return match ? Number(match[1]) : 0;
+}
+
+function applySortPreferenceForView() {
+  const context = getSortContextKey();
+  const fields = SORT_CONTEXT_FIELDS[context] || SORT_CONTEXT_FIELDS.all;
+  const preference = state.sortPreferences[context] || createDefaultSortPreferences()[context];
+  if (!fields.length) {
+    state.sortBy = 'added';
+    state.sortAsc = false;
+    return;
+  }
+  state.sortBy = fields.includes(preference.by) ? preference.by : fields[0];
+  state.sortAsc = typeof preference.asc === 'boolean' ? preference.asc : true;
+}
+
+function saveCurrentSortPreference() {
+  const context = getSortContextKey();
+  const fields = SORT_CONTEXT_FIELDS[context] || [];
+  if (fields.length && fields.includes(state.sortBy)) {
+    state.sortPreferences[context] = { by: state.sortBy, asc: state.sortAsc };
+  }
+}
+
 document.getElementById('mobile-options-toggle').onclick = (e) => {
   const toolbar = document.querySelector('.toolbar');
   const expanded = toolbar.classList.toggle('filters-open');
@@ -48,7 +128,7 @@ const state = {
   search: '',
   sortBy: 'title',
   sortAsc: true,
-  sortManuallySelected: false,
+  sortPreferences: createDefaultSortPreferences(),
   viewMode: 0,
   currentQueue: [],
   currentIndex: -1,
@@ -172,7 +252,7 @@ function writeMetaTransaction() {
     store.put(state.viewMode, 'viewMode');
     store.put(state.sortBy, 'sortBy');
     store.put(state.sortAsc, 'sortAsc');
-    store.put(state.sortManuallySelected, 'sortManuallySelected');
+    store.put(state.sortPreferences, 'sortPreferences');
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error('Spremanje postavki nije uspjelo.'));
     tx.onabort = () => reject(tx.error || new Error('Spremanje postavki je prekinuto.'));
@@ -209,7 +289,7 @@ function createLibraryBackup() {
       viewMode: state.viewMode,
       sortBy: state.sortBy,
       sortAsc: state.sortAsc,
-      sortManuallySelected: state.sortManuallySelected
+      sortPreferences: state.sortPreferences
     }
   };
 }
@@ -310,9 +390,12 @@ async function restoreLibraryBackup(backup) {
         (playlist.profileId === 'off' || state.profiles[playlist.profileId]) ? playlist.profileId : 'default';
       const current = state.playlists[id];
       const cover = typeof playlist.cover === 'string' ? playlist.cover : '';
+      const createdAt = Number.isFinite(playlist.createdAt)
+        ? playlist.createdAt
+        : getPlaylistCreatedAt({ id });
       state.playlists[id] = current
-        ? { ...current, name: playlist.name.slice(0, 100), profileId, cover: current.cover || cover, songIds: [...new Set([...current.songIds, ...songIds])] }
-        : { id, name: playlist.name.slice(0, 100), profileId, cover, songIds };
+        ? { ...current, name: playlist.name.slice(0, 100), profileId, cover: current.cover || cover, createdAt: current.createdAt ?? createdAt, songIds: [...new Set([...current.songIds, ...songIds])] }
+        : { id, name: playlist.name.slice(0, 100), profileId, cover, createdAt, songIds };
     }
   }
 
@@ -322,10 +405,16 @@ async function restoreLibraryBackup(backup) {
   if (typeof meta.shuffle === 'boolean') state.shuffle = meta.shuffle;
   if (['all', 'one', 'off'].includes(meta.loopMode)) state.loopMode = meta.loopMode;
   if ([0, 1, 2].includes(meta.viewMode)) state.viewMode = meta.viewMode;
-  if (['title', 'artist', 'album', 'rating', 'plays', 'added', 'genre', 'year'].includes(meta.sortBy)) state.sortBy = meta.sortBy;
-  if (typeof meta.sortAsc === 'boolean') state.sortAsc = meta.sortAsc;
-  if (typeof meta.sortManuallySelected === 'boolean') state.sortManuallySelected = meta.sortManuallySelected;
-  else if (typeof meta.sortBy === 'string') state.sortManuallySelected = true;
+  if (meta.sortPreferences && typeof meta.sortPreferences === 'object' && !Array.isArray(meta.sortPreferences)) {
+    state.sortPreferences = normalizeSortPreferences(meta.sortPreferences);
+  } else if (Object.prototype.hasOwnProperty.call(SORT_FIELDS, meta.sortBy)) {
+    const oldSortWasDefaultMostPlayed = meta.sortBy === 'plays' && meta.sortAsc === false && meta.sortManuallySelected === false;
+    state.sortPreferences.all = {
+      by: oldSortWasDefaultMostPlayed ? 'title' : meta.sortBy,
+      asc: oldSortWasDefaultMostPlayed || typeof meta.sortAsc !== 'boolean' ? true : meta.sortAsc
+    };
+  }
+  applySortPreferenceForView();
 
   await saveSongFiles([...updatedSongs]);
   await writeMetaTransaction();
@@ -349,6 +438,7 @@ function loadMeta() {
     const rSort = store.get('sortBy');
     const rSortAsc = store.get('sortAsc');
     const rSortManual = store.get('sortManuallySelected');
+    const rSortPreferences = store.get('sortPreferences');
     tx.oncomplete = () => {
       if (rFav.result) state.favorites = new Set(rFav.result);
       if (rRec.result) state.recent = rRec.result;
@@ -358,17 +448,23 @@ function loadMeta() {
       if (typeof rShuffle.result === 'boolean') state.shuffle = rShuffle.result;
       if (rLoop.result) state.loopMode = rLoop.result;
       if (Number.isInteger(rView.result)) state.viewMode = rView.result;
-      if (rSort.result) state.sortBy = rSort.result;
-      if (typeof rSortAsc.result === 'boolean') state.sortAsc = rSortAsc.result;
-      state.sortManuallySelected = typeof rSortManual.result === 'boolean'
-        ? rSortManual.result
-        : !(state.sortBy === 'plays' && !state.sortAsc);
-      const migratedLegacySort = state.sortBy === 'plays' && !state.sortAsc && !state.sortManuallySelected;
-      if (migratedLegacySort) {
-        state.sortBy = 'title';
-        state.sortAsc = true;
+      const hasSortPreferences = rSortPreferences.result &&
+        typeof rSortPreferences.result === 'object' && !Array.isArray(rSortPreferences.result);
+      if (hasSortPreferences) {
+        state.sortPreferences = normalizeSortPreferences(rSortPreferences.result);
+      } else {
+        const oldSortBy = Object.prototype.hasOwnProperty.call(SORT_FIELDS, rSort.result) ? rSort.result : 'title';
+        const oldSortAsc = typeof rSortAsc.result === 'boolean' ? rSortAsc.result : true;
+        const oldSortWasDefaultMostPlayed = oldSortBy === 'plays' && !oldSortAsc && rSortManual.result !== true;
+        state.sortPreferences.all = {
+          by: oldSortWasDefaultMostPlayed ? 'title' : oldSortBy,
+          asc: oldSortWasDefaultMostPlayed || oldSortBy === 'title' && typeof rSortAsc.result !== 'boolean'
+            ? true
+            : oldSortAsc
+        };
       }
-      resolve(migratedLegacySort);
+      applySortPreferenceForView();
+      resolve(!hasSortPreferences);
     };
   });
 }
@@ -1397,6 +1493,7 @@ function restoreLibraryView(view) {
   if (validTabs.includes(view.tab)) state.tab = view.tab;
   state.selectedGroup = typeof view.selectedGroup === 'string' ? view.selectedGroup : null;
   state.search = typeof view.search === 'string' ? view.search : '';
+  applySortPreferenceForView();
 
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.tab === state.tab);
@@ -1512,6 +1609,7 @@ function activateTab(tab) {
   const viewChanged = previousView.tab !== nextTab || previousView.selectedGroup !== null || previousView.search !== '';
   state.tab = nextTab;
   state.selectedGroup = null;
+  applySortPreferenceForView();
   clearSearch();
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.tab === state.tab);
@@ -1590,7 +1688,7 @@ function getFilteredSongs() {
     );
   }
 
-  if (state.tab !== 'recent' || state.sortManuallySelected) {
+  if (state.tab !== 'recent') {
     const valueForSort = (song) => {
       const value = song[state.sortBy];
       if (value !== null && value !== undefined && String(value).trim()) return String(value);
@@ -1654,7 +1752,8 @@ function renderList() {
           id: playlist.id,
           name: playlist.name,
           count: playlist.songIds.length,
-          cover: playlist.cover || representativeCover(songs)
+          cover: playlist.cover || representativeCover(songs),
+          createdAt: getPlaylistCreatedAt(playlist)
         };
       });
       titleEl.textContent = 'Moje playliste';
@@ -1681,19 +1780,27 @@ function renderList() {
 
     const query = state.search.trim().toLocaleLowerCase('hr');
     if (query) entries = entries.filter((entry) => entry.name.toLocaleLowerCase('hr').includes(query));
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'hr') * (state.sortAsc ? 1 : -1));
+    const alphabeticallySorted = state.tab !== 'playlists' || state.sortBy !== 'added';
+    entries.sort((a, b) => {
+      const result = state.tab === 'playlists' && state.sortBy === 'added'
+        ? a.createdAt - b.createdAt
+        : a.name.localeCompare(b.name, 'hr');
+      return state.sortAsc ? result : -result;
+    });
     subEl.textContent = `${entries.length} ${rowCountLabel}`;
 
     const letters = [];
     const rows = [];
     let currentLetter = null;
     entries.forEach((entry) => {
-      const letter = firstLetter(entry.name);
-      if (letter !== currentLetter) {
-        currentLetter = letter;
-        const targetIndex = letters.length;
-        letters.push(letter);
-        rows.push(`<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`);
+      if (alphabeticallySorted) {
+        const letter = firstLetter(entry.name);
+        if (letter !== currentLetter) {
+          currentLetter = letter;
+          const targetIndex = letters.length;
+          letters.push(letter);
+          rows.push(`<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`);
+        }
       }
       rows.push(`<div class="song-item" data-group="${escapeHtml(entry.id)}"> <img src="${escapeHtml(entry.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(entry.name)}</div> <div class="song-sub">${formatSongCount(entry.count)}</div> </div> </div>`);
     });
@@ -1709,7 +1816,7 @@ function renderList() {
           : state.songs.length ? 'Kad napraviš playlistu, pojavit će se ovdje.' : 'Odaberi mapu s glazbom. Pjesme će ostati spremljene i za offline slušanje.',
         !state.songs.length
       );
-    } else {
+    } else if (alphabeticallySorted) {
       initializeAlphabetIndex(container, alphabetIndex, letters);
     }
 
@@ -1718,6 +1825,7 @@ function renderList() {
         const previousView = captureLibraryView();
         clearSearch();
         state.selectedGroup = el.dataset.group;
+        applySortPreferenceForView();
         document.getElementById('main-view').scrollTop = 0;
         renderAll();
         pushLibraryHistory(previousView);
@@ -1757,8 +1865,7 @@ function renderList() {
       : profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : '';
     return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${badge} </div>`;
   };
-  const alphabeticalField = (state.tab !== 'recent' || state.sortManuallySelected) &&
-    ['title', 'artist', 'album', 'genre'].includes(state.sortBy) ? state.sortBy : null;
+  const alphabeticalField = ['title', 'artist', 'album', 'genre'].includes(state.sortBy) ? state.sortBy : null;
   const rows = [];
   const letters = [];
   let currentLetter = null;
@@ -1789,8 +1896,30 @@ function renderList() {
   });
 }
 function renderAll() {
+  updateSortControls();
   populateProfileSelectors();
   renderList();
+}
+
+function updateSortControls() {
+  const context = getSortContextKey();
+  const fields = SORT_CONTEXT_FIELDS[context] || SORT_CONTEXT_FIELDS.all;
+  const label = document.getElementById('sort-label');
+  const select = document.getElementById('sort-select');
+  const direction = document.getElementById('sort-dir-btn');
+  if (!label || !select || !direction) return;
+
+  label.textContent = fields.length === 1
+    ? SORT_FIELDS[fields[0]]
+    : fields.length > 1 ? 'Sortiraj' : 'Nedavno slušano';
+  select.innerHTML = fields.map((field) => `<option value="${field}">${SORT_FIELDS[field]}</option>`).join('');
+  select.hidden = fields.length < 2;
+  if (fields.length > 1) select.value = state.sortBy;
+  direction.hidden = fields.length === 0;
+  direction.textContent = state.sortAsc ? '↑' : '↓';
+  const directionLabel = state.sortAsc ? 'uzlazno' : 'silazno';
+  direction.title = `Sortirano po ${SORT_FIELDS[state.sortBy] || 'datumu dodavanja'} (${directionLabel}); promijeni redoslijed`;
+  direction.setAttribute('aria-label', `Promijeni redoslijed sortiranja, trenutno ${directionLabel}`);
 }
 
 function formatTime(sec) {
@@ -2048,15 +2177,20 @@ window.addEventListener('DOMContentLoaded', async () => {
     event.stopImmediatePropagation();
   }, true);
   document.getElementById('sort-select').onchange = (e) => {
+    const fields = SORT_CONTEXT_FIELDS[getSortContextKey()] || [];
+    if (!fields.includes(e.target.value)) return;
     state.sortBy = e.target.value;
-    state.sortManuallySelected = true;
+    state.sortAsc = !['added', 'plays'].includes(state.sortBy);
+    saveCurrentSortPreference();
+    updateSortControls();
     saveMeta();
     renderList();
   };
-  document.getElementById('sort-dir-btn').onclick = (e) => {
+  document.getElementById('sort-dir-btn').onclick = () => {
+    if (!(SORT_CONTEXT_FIELDS[getSortContextKey()] || []).length) return;
     state.sortAsc = !state.sortAsc;
-    state.sortManuallySelected = true;
-    e.target.textContent = state.sortAsc ? '↑' : '↓';
+    saveCurrentSortPreference();
+    updateSortControls();
     saveMeta();
     renderList();
   };
@@ -2589,7 +2723,8 @@ window.addEventListener('DOMContentLoaded', async () => {
       name: name.slice(0, 80),
       cover: playlistCoverData,
       songIds: state.songs.filter((song) => playlistSongSelection.has(song.id)).map((song) => song.id),
-      profileId: existing?.profileId || 'default'
+      profileId: existing?.profileId || 'default',
+      createdAt: existing ? getPlaylistCreatedAt(existing) : Date.now()
     };
     saveMeta();
     hideModal('modal-playlist-editor');
@@ -2600,7 +2735,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     const song = state.currentQueue[state.currentIndex];
     if (!name) return;
     const id = 'pl_' + Date.now();
-    state.playlists[id] = { id, name, songIds: song ? [song.id] : [], profileId: 'default' };
+    state.playlists[id] = { id, name, songIds: song ? [song.id] : [], profileId: 'default', createdAt: Date.now() };
     saveMeta();
     document.getElementById('quick-pl-name').value = '';
     hideModal('modal-playlist');

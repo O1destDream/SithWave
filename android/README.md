@@ -9,9 +9,9 @@ This project packages the SithWave interface in an Android WebView and uses an A
 3. Choose **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
 4. Install the generated debug APK on the phone.
 
-From a Windows terminal, the equivalent build command is `.\gradlew.bat assembleDebug` after `JAVA_HOME` points to JDK 17 and Android SDK Platform 35 is installed.
+Every push also runs the **Build Android APK** GitHub Actions workflow. Download the `sithwave-debug-apk` artifact from the completed workflow run to get `app-debug.apk`.
 
-This workspace currently has Java 8 and no Android SDK or Gradle installation, so the APK has not been built or device-tested here.
+From a Windows terminal, the equivalent build command is `.\gradlew.bat assembleDebug` after `JAVA_HOME` points to JDK 17 and Android SDK Platform 35 is installed.
 
 ## Move data from the PWA
 
