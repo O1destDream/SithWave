@@ -30,13 +30,13 @@ import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 
 import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.DefaultShuffleOrder;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.audio.AudioAttributes;
+import com.google.android.exoplayer2.source.ShuffleOrder.DefaultShuffleOrder;
 
 import org.json.JSONArray;
 import org.json.JSONException;
