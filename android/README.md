@@ -16,7 +16,7 @@ From a Windows terminal, the equivalent build command is `.\gradlew.bat assemble
 ## Stable APK signing for GitHub Actions
 
 The signing keystore must not be committed to the repository. Create it once outside the repository with JDK 17:
-
+ 
 ```powershell
 keytool -genkeypair -v -keystore "$env:USERPROFILE\sithwave-debug.keystore" -storetype JKS -alias sithwave -keyalg RSA -keysize 2048 -validity 10000
 ```
