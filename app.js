@@ -1944,6 +1944,7 @@ function activateTab(tab, shouldScroll = true) {
   const previousView = captureLibraryView();
   const nextTab = tab.dataset.tab;
   const viewChanged = previousView.tab !== nextTab || previousView.selectedGroup !== null || previousView.search !== '';
+  if (viewChanged) pushViewStep();
   state.tab = nextTab;
   state.selectedGroup = null;
   applySortPreferenceForView();
@@ -2355,6 +2356,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     const groupElement = event.target.closest('[data-group]');
     if (groupElement && listContainer.contains(groupElement)) {
       const previousView = captureLibraryView();
+      pushViewStep();
       clearSearch();
       state.selectedGroup = groupElement.dataset.group;
       applySortPreferenceForView();
@@ -2656,16 +2658,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
-  document.getElementById('sort-select').onchange = (e) => {
-    const fields = SORT_CONTEXT_FIELDS[getSortContextKey()] || [];
-    if (!fields.includes(e.target.value)) return;
-    state.sortBy = e.target.value;
-    state.sortAsc = !['added', 'plays'].includes(state.sortBy);
-    saveCurrentSortPreference();
-    updateSortControls();
-    saveMeta();
-    renderList();
-  };
   document.getElementById('sort-open-btn').onclick = () => showModal('modal-sort');
   document.getElementById('sort-options-list').addEventListener('click', (event) => {
     const option = event.target.closest('[data-sort-field]');

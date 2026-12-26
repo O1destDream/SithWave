@@ -2836,11 +2836,11 @@ select {
 
 /* ===== ZAVRŠNO UREĐIVANJE ZA XIAOMI (GORNJI RAZMAK I MINI PLAYER) ===== */
 #app {
-  padding-top: 38px !important;
+  padding-top: 30px !important;
 }
 
 .full-player {
-  padding-top: 42px !important;
+  padding-top: 40px !important;
 }
 
 .mini-player {
