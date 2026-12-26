@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 3102;
     private static final int REQUEST_BACKUP_FILE = 3103;
     private static final int REQUEST_SAVE_BACKUP = 3104;
+    private static final int MAX_MEDIA_ARTWORK_INTENT_CHARS = 192 * 1024;
     private static final String APP_URL = "https://appassets.androidplatform.net/assets/public/index.html";
     private static final Pattern AUDIO_EXTENSION = Pattern.compile(".*\\.(mp3|flac|m4a|mp4|m4b|wav|ogg|opus|aac)$", Pattern.CASE_INSENSITIVE);
 
@@ -460,22 +461,33 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void playQueue(String queueJson, int startIndex, boolean shuffle, String loopMode, String shuffleOrderJson) {
+        public void playQueue(String queueJson, int startIndex, boolean shuffle, String loopMode,
+                              String shuffleOrderJson, String currentTrackJson) {
+            long requestId = PlaybackService.stageQueueRequest(
+                queueJson, startIndex, shuffle, loopMode, shuffleOrderJson);
             Intent intent = new Intent(MainActivity.this, PlaybackService.class)
                 .setAction(PlaybackService.ACTION_SET_QUEUE)
-                .putExtra(PlaybackService.EXTRA_QUEUE_JSON, queueJson)
-                .putExtra(PlaybackService.EXTRA_INDEX, startIndex)
-                .putExtra(PlaybackService.EXTRA_SHUFFLE, shuffle)
-                .putExtra(PlaybackService.EXTRA_LOOP_MODE, loopMode)
-                .putExtra(PlaybackService.EXTRA_SHUFFLE_ORDER_JSON, shuffleOrderJson);
+                .putExtra(PlaybackService.EXTRA_QUEUE_REQUEST_ID, requestId)
+                .putExtra(PlaybackService.EXTRA_TRACK_JSON, currentTrackJson);
             startPlaybackService(intent);
         }
 
         @JavascriptInterface
         public void updateCurrentMetadata(String trackJson) {
-            startService(new Intent(MainActivity.this, PlaybackService.class)
-                .setAction(PlaybackService.ACTION_UPDATE_METADATA)
-                .putExtra(PlaybackService.EXTRA_TRACK_JSON, trackJson));
+            if (trackJson == null) return;
+            try {
+                JSONObject metadata = new JSONObject(trackJson);
+                String artwork = metadata.optString("artwork", "");
+                if (artwork.length() > MAX_MEDIA_ARTWORK_INTENT_CHARS) {
+                    metadata.put("artwork", "");
+                    android.util.Log.w("SithWave", "Omitted oversized media artwork to keep the Android intent small.");
+                }
+                startService(new Intent(MainActivity.this, PlaybackService.class)
+                    .setAction(PlaybackService.ACTION_UPDATE_METADATA)
+                    .putExtra(PlaybackService.EXTRA_TRACK_JSON, metadata.toString()));
+            } catch (JSONException error) {
+                android.util.Log.e("SithWave", "Could not prepare media metadata for the playback service.", error);
+            }
         }
 
         @JavascriptInterface

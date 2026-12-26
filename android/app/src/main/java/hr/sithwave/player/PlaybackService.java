@@ -45,7 +45,9 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,9 +70,7 @@ public class PlaybackService extends Service {
     public static final String EXTRA_ACTION = "action";
     public static final String EXTRA_TRACK_JSON = "trackJson";
     public static final String EXTRA_FAVORITES_JSON = "favoritesJson";
-    public static final String EXTRA_QUEUE_JSON = "queueJson";
-    public static final String EXTRA_SHUFFLE_ORDER_JSON = "shuffleOrderJson";
-    public static final String EXTRA_INDEX = "index";
+    public static final String EXTRA_QUEUE_REQUEST_ID = "queueRequestId";
     public static final String EXTRA_PLAYING = "playing";
     public static final String EXTRA_BUFFERING = "buffering";
     public static final String EXTRA_POSITION = "position";
@@ -94,6 +94,43 @@ public class PlaybackService extends Service {
     private static final String PREF_PLAY_COUNT_PREFIX = "playcount_";
     private static final String PREF_OPTIONS_INITIALIZED = "optionsInitialized";
     private static final int[] EQ_FREQUENCIES = { 60, 230, 910, 3600, 14000 };
+    // Keep the navigation queue in-process instead of putting it in a Binder Intent.
+    private static final Map<Long, QueueRequest> PENDING_QUEUE_REQUESTS = new HashMap<>();
+    private static long nextQueueRequestId = 1L;
+
+    static final class QueueRequest {
+        final String queueJson;
+        final int startIndex;
+        final boolean shuffle;
+        @Nullable final String loopMode;
+        @Nullable final String shuffleOrderJson;
+
+        QueueRequest(String queueJson, int startIndex, boolean shuffle,
+                     @Nullable String loopMode, @Nullable String shuffleOrderJson) {
+            this.queueJson = queueJson;
+            this.startIndex = startIndex;
+            this.shuffle = shuffle;
+            this.loopMode = loopMode;
+            this.shuffleOrderJson = shuffleOrderJson;
+        }
+    }
+
+    static synchronized long stageQueueRequest(String queueJson, int startIndex, boolean shuffle,
+                                              @Nullable String loopMode, @Nullable String shuffleOrderJson) {
+        long requestId = nextQueueRequestId++;
+        if (nextQueueRequestId <= 0L) nextQueueRequestId = 1L;
+        while (PENDING_QUEUE_REQUESTS.containsKey(requestId)) {
+            requestId = nextQueueRequestId++;
+            if (nextQueueRequestId <= 0L) nextQueueRequestId = 1L;
+        }
+        PENDING_QUEUE_REQUESTS.put(requestId,
+            new QueueRequest(queueJson, startIndex, shuffle, loopMode, shuffleOrderJson));
+        return requestId;
+    }
+
+    private static synchronized QueueRequest takeQueueRequest(long requestId) {
+        return PENDING_QUEUE_REQUESTS.remove(requestId);
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService artworkReader = Executors.newSingleThreadExecutor();
@@ -225,13 +262,13 @@ public class PlaybackService extends Service {
         String action = intent.getAction();
         if (ACTION_SET_QUEUE.equals(action)) {
             startForegroundNotification();
-            setQueue(
-                intent.getStringExtra(EXTRA_QUEUE_JSON),
-                intent.getIntExtra(EXTRA_INDEX, 0),
-                intent.getBooleanExtra(EXTRA_SHUFFLE, false),
-                intent.getStringExtra(EXTRA_LOOP_MODE),
-                intent.getStringExtra(EXTRA_SHUFFLE_ORDER_JSON)
-            );
+            QueueRequest request = takeQueueRequest(intent.getLongExtra(EXTRA_QUEUE_REQUEST_ID, -1L));
+            if (request != null) {
+                setQueue(request.queueJson, request.startIndex, request.shuffle,
+                    request.loopMode, request.shuffleOrderJson);
+            } else {
+                playCurrentTrackFromIntent(intent.getStringExtra(EXTRA_TRACK_JSON));
+            }
         } else if (ACTION_UPDATE_METADATA.equals(action)) {
             updateCurrentMetadata(intent.getStringExtra(EXTRA_TRACK_JSON));
         } else if (ACTION_SET_FAVORITE.equals(action)) {
@@ -267,6 +304,26 @@ public class PlaybackService extends Service {
         }
         if (!foreground && !ACTION_SET_QUEUE.equals(action)) stopSelf(startId);
         return START_NOT_STICKY;
+    }
+
+    private void playCurrentTrackFromIntent(@Nullable String trackJson) {
+        if (trackJson == null) {
+            sendWebEvent("error", "Nije moguće otvoriti odabranu pjesmu.");
+            stopForeground(true);
+            foreground = false;
+            stopSelf();
+            return;
+        }
+        try {
+            JSONArray queue = new JSONArray().put(new JSONObject(trackJson));
+            setQueue(queue.toString(), 0, false, null, null);
+        } catch (JSONException error) {
+            android.util.Log.e("SithWave", "Could not read the selected playback track.", error);
+            sendWebEvent("error", "Podaci odabrane pjesme nisu valjani.");
+            stopForeground(true);
+            foreground = false;
+            stopSelf();
+        }
     }
 
     @Nullable

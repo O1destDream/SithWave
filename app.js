@@ -1,4 +1,5 @@
 const DEFAULT_ARTWORK = './Izgled.png';
+const MAX_MEDIA_ARTWORK_BLOB_BYTES = 128 * 1024;
 const PLAYER_ICONS = {
   play: '<path fill="currentColor" stroke="none" d="m8 5 12 7-12 7z"/>',
   pause: '<path fill="currentColor" stroke="none" d="M7 5h4v14H7zM15 5h4v14h-4z"/>',
@@ -1202,7 +1203,9 @@ async function playSongAt(index, pushHistory = true) {
   if (index < 0 || index >= state.currentQueue.length) return;
   const song = state.currentQueue[index];
   if (window.SithWaveNative) {
-    const playableQueue = state.currentQueue.filter((item) => item.nativeUri);
+    const playableQueue = state.currentQueue.filter((item) =>
+      typeof item.nativeUri === 'string' && /^(content|file):/i.test(item.nativeUri)
+    );
     const playableIndex = playableQueue.findIndex((item) => item.id === song.id);
     if (playableIndex < 0) {
       alert('Ova pjesma nema Androidovu dozvolu za pristup. Ponovno odaberi mapu glazbe u SithWave aplikaciji.');
@@ -1230,7 +1233,8 @@ async function playSongAt(index, pushHistory = true) {
       playableIndex,
       state.shuffle,
       state.loopMode,
-      JSON.stringify(shuffleOrder)
+      JSON.stringify(shuffleOrder),
+      JSON.stringify(queue[playableIndex])
     );
     updatePlayerUI(song);
     updateMediaSession(song);
@@ -1365,7 +1369,7 @@ function updateMediaSession(song) {
         artwork
       }));
     };
-    if (song.coverBlob && song.coverBlob.size <= 2 * 1024 * 1024) {
+    if (song.coverBlob && song.coverBlob.size <= MAX_MEDIA_ARTWORK_BLOB_BYTES) {
       const reader = new FileReader();
       reader.onload = () => syncTrack(String(reader.result || ''));
       reader.onerror = () => {
@@ -1928,19 +1932,19 @@ function renderList() {
     return;
   }
 
-  const songItemMarkup = (s, idx) => {
+  const songItemMarkup = (s) => {
     const details = [s.artist, s.album !== 'Unknown' ? s.album : '', s.genre, s.year].filter(Boolean);
     const playCount = s.playCount || 0;
     const badge = state.tab === 'most-played'
       ? `<span class="song-badge">${playCount} ${playCount === 1 ? 'slušanje' : 'slušanja'}</span>`
       : profId !== 'off' ? `<span class="song-badge">${getSongRating(s.id)} ★</span>` : '';
-    return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-idx="${idx}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${badge} </div>`;
+    return `<div class="song-item ${activeSong?.id === s.id ? 'playing' : ''}" data-song-id="${escapeHtml(s.id)}"> <img src="${escapeHtml(s.cover)}" alt="" loading="lazy" /> <div class="song-meta"> <div class="song-title">${escapeHtml(s.title)}</div> <div class="song-sub">${details.map(escapeHtml).join(' · ')}</div> </div> ${badge} </div>`;
   };
   const alphabeticalField = ['title', 'artist', 'album', 'genre'].includes(state.sortBy) ? state.sortBy : null;
   const rows = [];
   const letters = [];
   let currentLetter = null;
-  songs.forEach((song, index) => {
+  songs.forEach((song) => {
     if (alphabeticalField) {
       const label = song[alphabeticalField] || (alphabeticalField === 'genre' ? 'Bez žanra' : 'Unknown');
       const letter = firstLetter(label);
@@ -1951,18 +1955,20 @@ function renderList() {
         rows.push(`<h3 class="alphabet-heading" id="alphabet-heading-${targetIndex}">${escapeHtml(letter)}</h3>`);
       }
     }
-    rows.push(songItemMarkup(song, index));
+    rows.push(songItemMarkup(song));
   });
   container.innerHTML = rows.join('');
   initializeAlphabetIndex(container, alphabetIndex, letters);
 
-  container.querySelectorAll('[data-idx]').forEach((el) => {
+  container.querySelectorAll('[data-song-id]').forEach((el) => {
     el.onclick = () => {
+      const songIndex = songs.findIndex((song) => song.id === el.dataset.songId);
+      if (songIndex < 0) return;
       clearSearch();
       replaceCurrentHistoryView();
       state.currentQueue = songs;
       state.history = [];
-      playSongAt(Number(el.dataset.idx), false);
+      playSongAt(songIndex, false);
     };
   });
 }
