@@ -2857,21 +2857,23 @@ select {
 
 /* ===== ZAVRŠNI RASPORED: RAZMAK OD VRHA, SKRIVANJE TRAŽILICE I STICKY KARTICE ===== */
 #app {
-  padding-top: 10px !important;
+  padding-top: 18px !important;
 }
 
 .navigation-drawer {
-  padding-top: 26px !important;
+  padding-top: 42px !important;
 }
 
 .full-player {
-  padding-top: 26px !important;
+  padding-top: 40px !important;
 }
 
 .top-bar {
   overflow: hidden !important;
   min-height: 0 !important;
-  max-height: 76px !important;
+  max-height: 88px !important;
+  padding-top: 6px !important;
+  padding-bottom: 8px !important;
   transition: max-height 0.22s ease, opacity 0.18s ease, padding 0.22s ease !important;
 }
 
@@ -2901,7 +2903,7 @@ select {
 
 .filter-tabs .tab {
   width: 100% !important;
-  min-height: 42px !important;
+  min-height: 44px !important;
   border: 0 !important;
   border-bottom: 2px solid transparent !important;
   border-radius: 0 !important;
@@ -2923,9 +2925,9 @@ select {
 
 .home-action-bar.toolbar {
   position: sticky !important;
-  top: 43px !important;
+  top: 45px !important;
   z-index: 14 !important;
-  background: rgba(9, 12, 18, 0.94) !important;
+  background: rgba(9, 12, 18, 0.96) !important;
   backdrop-filter: blur(12px) !important;
   padding-top: 10px !important;
   padding-bottom: 10px !important;
