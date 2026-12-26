@@ -28,8 +28,10 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -170,17 +172,34 @@ public class MainActivity extends Activity {
 
     private WebResourceResponse openNativeAudio(String token) {
         Uri uri = audioUris.get(token);
-        if (uri == null) return null;
+        if (uri == null) {
+            android.util.Log.e("SithWave", "No selected audio file is registered for the requested token.");
+            return nativeAudioError(404, "Not Found");
+        }
         try {
-            InputStream stream = getContentResolver().openInputStream(uri);
-            if (stream == null) return null;
             String mimeType = getContentResolver().getType(uri);
             if (mimeType == null) mimeType = "application/octet-stream";
+            InputStream stream = getContentResolver().openInputStream(uri);
+            if (stream == null) return nativeAudioError(404, "Not Found");
             return new WebResourceResponse(mimeType, null, stream);
-        } catch (IOException | SecurityException error) {
+        } catch (SecurityException error) {
+            android.util.Log.e("SithWave", "Permission to read a selected audio file was denied.", error);
+            return nativeAudioError(403, "Forbidden");
+        } catch (IOException error) {
             android.util.Log.e("SithWave", "Could not read a selected audio file.", error);
-            return null;
+            return nativeAudioError(500, "Read Error");
         }
+    }
+
+    private WebResourceResponse nativeAudioError(int statusCode, String reasonPhrase) {
+        return new WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            statusCode,
+            reasonPhrase,
+            Collections.emptyMap(),
+            new ByteArrayInputStream(new byte[0])
+        );
     }
 
     private void openFolderPicker() {
