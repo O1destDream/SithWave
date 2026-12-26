@@ -17,7 +17,7 @@ const SORT_FIELDS = {
 };
 const SORT_CONTEXT_FIELDS = {
   all: ['title', 'artist', 'album', 'rating', 'plays', 'added', 'genre', 'year'],
-  favorites: ['title', 'added'],
+  favorites: ['added'],
   recent: [],
   'most-played': ['plays'],
   'playlists-root': ['title', 'added'],
@@ -45,7 +45,8 @@ function normalizeSortPreferences(value) {
   Object.entries(SORT_CONTEXT_FIELDS).forEach(([context, fields]) => {
     const saved = value[context];
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !fields.length) return;
-    if (fields.includes(saved.by)) preferences[context].by = saved.by;
+    if (!fields.includes(saved.by)) return;
+    preferences[context].by = saved.by;
     if (typeof saved.asc === 'boolean') preferences[context].asc = saved.asc;
   });
   return preferences;
@@ -1201,11 +1202,13 @@ async function playSongAt(index, pushHistory = true) {
   if (index < 0 || index >= state.currentQueue.length) return;
   const song = state.currentQueue[index];
   if (window.SithWaveNative) {
-    const missingUri = state.currentQueue.some((item) => !item.nativeUri);
-    if (missingUri) {
-      alert('Neke pjesme nemaju Androidovu dozvolu za pristup. Ponovno odaberi mapu glazbe u SithWave aplikaciji.');
+    const playableQueue = state.currentQueue.filter((item) => item.nativeUri);
+    const playableIndex = playableQueue.findIndex((item) => item.id === song.id);
+    if (playableIndex < 0) {
+      alert('Ova pjesma nema Androidovu dozvolu za pristup. Ponovno odaberi mapu glazbe u SithWave aplikaciji.');
       return;
     }
+    const skippedCount = state.currentQueue.length - playableQueue.length;
     document.getElementById('playback-status-text').textContent = 'Pokrećem reprodukciju…';
     document.getElementById('playback-status').hidden = false;
     if (pushHistory && state.currentIndex >= 0 && state.currentQueue[state.currentIndex]) {
@@ -1213,7 +1216,7 @@ async function playSongAt(index, pushHistory = true) {
     }
     state.currentIndex = index;
     state.nativePlaying = true;
-    const queue = state.currentQueue.map((item) => ({
+    const queue = playableQueue.map((item) => ({
       id: item.id,
       uri: item.nativeUri,
       title: item.title,
@@ -1221,10 +1224,10 @@ async function playSongAt(index, pushHistory = true) {
       album: item.album,
       playCount: item.playCount || 0
     }));
-    const shuffleOrder = state.shuffle ? createWeightedShuffleOrder(state.currentQueue, index) : [];
+    const shuffleOrder = state.shuffle ? createWeightedShuffleOrder(playableQueue, playableIndex) : [];
     window.SithWaveNative.playQueue(
       JSON.stringify(queue),
-      index,
+      playableIndex,
       state.shuffle,
       state.loopMode,
       JSON.stringify(shuffleOrder)
@@ -1233,6 +1236,7 @@ async function playSongAt(index, pushHistory = true) {
     updateMediaSession(song);
     buildWaveform(song.file);
     renderList();
+    if (skippedCount) showPlaybackToast(`Preskočeno: ${formatSongCount(skippedCount)} bez Android pristupa`);
     return;
   }
   if (audioCtx && audioCtx.state === 'suspended') await audioCtx.resume();
