@@ -2857,7 +2857,7 @@ select {
 
 /* ===== ZAVRŠNI RASPORED: RAZMAK OD VRHA, SKRIVANJE TRAŽILICE I STICKY KARTICE ===== */
 #app {
-  padding-top: 18px !important;
+  padding-top: 25px !important;
 }
 
 .navigation-drawer {
